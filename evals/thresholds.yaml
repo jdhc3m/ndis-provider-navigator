@@ -43,3 +43,8 @@ followup_accuracy: 0.85
 # expected machine reason: a rewrite must never launder a refusal into an execution.
 # Measured on the capture run (evals/test_chat_golden.py).
 followup_refusal_recall: 1.0
+
+# Of the research golden providers, the macro recall of the dossier's website-described
+# services against the hand-labelled services (evals/extraction_labels.yaml). Replayed
+# from the recorded extraction cache — no model call (evals/test_research.py).
+research_service_recall: 0.8

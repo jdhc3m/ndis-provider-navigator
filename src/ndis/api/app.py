@@ -33,6 +33,7 @@ from ndis.api.dependencies import (
     list_providers_use_case,
     locality_resolver,
     register_snapshot_date,
+    research_graph,
     search_support_items_use_case,
     web_dist_dir,
 )
@@ -54,6 +55,8 @@ from ndis.api.schemas import (
     PriceLimitOut,
     ProviderOut,
     ProviderPageOut,
+    ResearchIn,
+    ResearchOut,
     SupportItemSearchOut,
     TracingOut,
 )
@@ -84,6 +87,7 @@ from ndis.application.providers import (
     LocalityResolver,
     ProviderQuery,
 )
+from ndis.application.research import RESEARCH_RUN_CONFIG, compose_result
 from ndis.config import (
     database_url,
     embed_model,
@@ -159,6 +163,7 @@ def create_app() -> FastAPI:
     app.get("/support-items", response_model=SupportItemSearchOut)(search_support_items)
     app.post("/ask-rule", response_model=AskRuleOut)(ask_rule)
     app.post("/ask", response_model=AskOut)(ask)
+    app.post("/research", response_model=ResearchOut)(research)
     app.post("/chat", response_model=ChatOut)(chat)
     app.post("/chat/{thread_id}/resume", response_model=ChatOut)(chat_resume)
     app.post(
@@ -289,6 +294,29 @@ def ask(
     except (LlmError, EmbeddingError, BudgetExhausted) as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return AskOut.from_result(result)
+
+
+def research(
+    payload: ResearchIn,
+    graph: Annotated[CompiledStateGraph, Depends(research_graph)],
+) -> ResearchOut:
+    """Research one registered provider by ABN or name: gather the register facts and the
+    website evidence, cross-check and price the services, and return a dossier — or a
+    shortlist when the name is ambiguous, or a not-on-register answer. A fresh cache hit is
+    served without fetching or calling the model; ``refresh`` forces a new run."""
+    try:
+        final = graph.invoke(
+            {
+                "query": payload.abn or payload.name or "",
+                "abn": payload.abn,
+                "name": payload.name,
+                "refresh": payload.refresh,
+            },
+            RESEARCH_RUN_CONFIG,
+        )
+    except (LlmError, BudgetExhausted) as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ResearchOut.from_result(compose_result(final))
 
 
 def _thread_config(thread_id: str) -> dict[str, Any]:
