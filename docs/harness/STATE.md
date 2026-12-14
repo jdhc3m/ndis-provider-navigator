@@ -1,10 +1,11 @@
 # Foreman resume state
 
-Updated: 2026-11-24 (Australia/Brisbane). Tickets 00–18 are on `main` with
-green CI; the board carries tickets 19–24 (issues #58–#63, LangGraph/chat/
-research phase) and tickets 25–33 (issues #75–#83, the deployment phase —
-see `docs/deploy.md`, decided with the owner 2026-11-24: Fly.io, fully
-public, \$15/mo provider spend cap, derive-and-ship data).
+Updated: 2026-12-14 (Australia/Brisbane), after ticket 25 (PR #85). Tickets
+00–18 and 25 are on `main` with green CI; the board carries tickets 19–24
+(issues #58–#63, LangGraph/chat/research), 26–33 (#76–#83, the deployment
+phase — see `docs/deploy.md`, decided with the owner 2026-11-24: Fly.io,
+fully public, \$15/mo provider spend cap, derive-and-ship data) and the
+Postgres migration epic 34–40 (#86–#92, "Decision 2026-12-14" below).
 Tickets 14 and 15 each consumed a full day; the owner approved process cuts
 ("Decision 2026-11-23: leaner harness process") binding from ticket 17 on.
 Ticket 17 ran builder + one review round + one PR in about a quarter of the
@@ -122,6 +123,28 @@ LangGraph 1.2.x (`langgraph>=1.2,<2`); confirm APIs against the locked
 version's docs before relying on them. AGENTS.md gains the LangGraph paragraph
 in ticket 15. Graphs live only in `src/ndis/adapters/graphs/`; checkpointed
 state holds JSON-plain values and never page text.
+
+## Decision 2026-12-14: Postgres migration epic (tickets 34–40) and the merge conveyor
+
+Owner decided the data layer moves to **Postgres everywhere**: Cloud SQL for
+PostgreSQL 16 + pgvector (GCP) — chosen over Supabase for CV/market
+positioning; supersedes ticket 20 (#59, closed same day). Tickets 34–40 are
+issues #86–#92, queued ahead of the LangGraph phase (19–24); ticket 35 is
+`blocked` on owner GCP provisioning (project, billing, instance, SA key).
+Cutover is dual adapter behind the existing ports — SQLite stays the
+local/dev default until ticket 40 flips it.
+
+Unattended execution: the deterministic gates are the review. Hybrid
+conveyor:
+
+- Gates live on Actions (`quality`, `web`, `hygiene`); the agent implements
+  one ticket per trigger; a red gate stops the conveyor.
+- Repo settings: squash-only, auto-merge enabled; the loop merges with
+  `gh pr merge --auto --squash` and updates the branch when protection asks.
+- `hygiene` (ticket 34, `scripts/check_pr_hygiene.py`) enforces Conventional
+  Commits on the PR title and commit subjects and the branch lanes —
+  `ticket/NN-slug` for code, `docs/slug` for the docs lane — and is a
+  required status check on `main` alongside `quality` and `web`.
 
 ## Decision 2026-11-09: ticket 09 is a React/TypeScript front end, not Streamlit
 
