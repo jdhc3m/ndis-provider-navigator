@@ -145,6 +145,11 @@ conveyor:
   Commits on the PR title and commit subjects and the branch lanes —
   `ticket/NN-slug` for code, `docs/slug` for the docs lane — and is a
   required status check on `main` alongside `quality` and `web`.
+- A local watcher (`scripts/conveyor.sh`, launchd
+  `ai.opencode.ndis-conveyor`, every 15 min) starts the next eligible ticket
+  when no open PR remains: lowest open unblocked ticket, `postgres-migration`
+  epic first. One cycle at a time; a failed cycle cools down 12h; pause with
+  `~/NDIS/conveyor.pause` (rm to resume); log at `~/NDIS/conveyor.log`.
 
 ## Decision 2026-11-09: ticket 09 is a React/TypeScript front end, not Streamlit
 
