@@ -4,7 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { App } from './App'
 import { tabFromHash } from './tabs'
-import { ApiError, type ChatOut, type ChatThreadOut, type NavigatorApi } from './api/client'
+import {
+  ApiError,
+  NETWORK_ERROR_STATUS,
+  type ChatOut,
+  type ChatStreamHandlers,
+  type ChatThreadOut,
+  type NavigatorApi,
+} from './api/client'
 import {
   ANSWER,
   EMPTY,
@@ -24,16 +31,69 @@ import { CHAT_EXAMPLE_QUESTIONS } from './examples'
 
 const QUESTION = 'Which providers in postcode 4101 offer speech pathology?'
 
-/** A client that never touches the network: every call resolves from the fixtures. */
+/** The reply as the streamed events the page handles: its steps, then the terminal answer
+ * or pending question. */
+function emitReply(reply: ChatOut, handlers: ChatStreamHandlers): void {
+  for (const step of reply.answer?.steps ?? []) {
+    handlers.onStep({ type: 'step', node: step.kind, summary: step.output_summary, ms: step.ms })
+  }
+  if (reply.status === 'needs_input' && reply.pending !== null) {
+    handlers.onNeedsInput({ ...reply, type: 'needs_input' })
+    return
+  }
+  handlers.onAnswer({ ...reply, type: 'answer' })
+}
+
+/** The streamed form of a plain reply that may fail: a known API error becomes the
+ * terminal `error` event (as the real stream does), a network failure rejects (as the
+ * real stream does, driving the page's broken-stream fallback). */
+async function streamFromReply(
+  getReply: () => Promise<ChatOut>,
+  handlers: ChatStreamHandlers,
+): Promise<void> {
+  let reply: ChatOut
+  try {
+    reply = await getReply()
+  } catch (error) {
+    if (error instanceof ApiError && error.status !== NETWORK_ERROR_STATUS) {
+      handlers.onError({
+        type: 'error',
+        reason: error.reason ?? 'stream_error',
+        message: error.detail ?? error.message,
+      })
+      return
+    }
+    throw error
+  }
+  emitReply(reply, handlers)
+}
+
+/** A client that never touches the network: every call resolves from the fixtures. The
+ * stream methods default to the plain ones, so the existing tests keep driving `chat`/
+ * `resumeChat`; a stream test overrides `chatStream` directly for a controlled stream. */
 function fakeClient(overrides: Partial<NavigatorApi> = {}): NavigatorApi {
-  return {
+  const client: NavigatorApi = {
     meta: vi.fn(() => Promise.resolve(META)),
     ask: vi.fn(() => Promise.resolve(ANSWER)),
     chat: vi.fn(() => Promise.resolve(REPLY_1)),
     resumeChat: vi.fn(() => Promise.resolve(REPLY_RESUMED)),
     getThread: vi.fn(() => Promise.resolve(THREAD)),
+    chatStream: vi.fn(),
+    resumeChatStream: vi.fn(),
     ...overrides,
   }
+  if (overrides.chatStream === undefined) {
+    client.chatStream = vi.fn<NavigatorApi['chatStream']>((message, threadId, handlers) =>
+      streamFromReply(() => client.chat(message, threadId), handlers),
+    )
+  }
+  if (overrides.resumeChatStream === undefined) {
+    client.resumeChatStream = vi.fn<NavigatorApi['resumeChatStream']>(
+      (threadId, optionId, handlers) =>
+        streamFromReply(() => client.resumeChat(threadId, optionId), handlers),
+    )
+  }
+  return client
 }
 
 const NOT_FOUND = new ApiError(404, {

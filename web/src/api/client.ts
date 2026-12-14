@@ -23,6 +23,11 @@ export type ProviderPageOut = components['schemas']['ProviderPageOut']
 export type LocalityOut = components['schemas']['LocalityOut']
 export type LocalityCandidateOut = components['schemas']['LocalityCandidateOut']
 export type ChatTurnOut = components['schemas']['ChatTurnOut']
+export type StepEvent = components['schemas']['StepEvent']
+export type ProgressEvent = components['schemas']['ProgressEvent']
+export type AnswerEvent = components['schemas']['AnswerEvent']
+export type NeedsInputEvent = components['schemas']['NeedsInputEvent']
+export type ErrorEvent = components['schemas']['ErrorEvent']
 
 /** The pending question a paused turn waits on: which place the user meant, one option
  * per candidate, plus the reason when an answer named none of them. Strictly nullable:
@@ -58,6 +63,17 @@ export interface ChatThreadOut {
   thread_id: string
   turns: ChatTurnOut[]
   pending: PendingOut | null
+}
+
+/** The callbacks a streamed turn drives, one per Server-Sent Event. The events are the
+ * generated `StepEvent`/`ProgressEvent`/`AnswerEvent`/`NeedsInputEvent`/`ErrorEvent`
+ * payloads; the terminal one is always `answer`, `needs_input` or `error`. */
+export interface ChatStreamHandlers {
+  onStep: (event: StepEvent) => void
+  onProgress?: (event: ProgressEvent) => void
+  onAnswer: (event: AnswerEvent) => void
+  onNeedsInput: (event: NeedsInputEvent) => void
+  onError: (event: ErrorEvent) => void
 }
 
 type JsonBody<T> = T extends { content: { 'application/json': infer B } } ? B : never
@@ -148,11 +164,54 @@ function chatOutOf(reply: WireChatOut): ChatOut {
   }
 }
 
+/** Normalise a wire reply (a plain `ChatOut` or a streamed `AnswerEvent`/
+ * `NeedsInputEvent`) to the page's strictly-nullable `ChatOut`. */
+export function replyFromEvent(reply: WireChatOut): ChatOut {
+  return chatOutOf(reply)
+}
+
 function threadOutOf(thread: WireChatThreadOut): ChatThreadOut {
   return {
     thread_id: thread.thread_id,
     turns: thread.turns,
     pending: pendingOf(thread.pending),
+  }
+}
+
+/** Dispatch one Server-Sent Event block to the matching handler. The `event:` line names
+ * the event; the `data:` line is its JSON. The server sends single-line data blocks. */
+function dispatchStreamBlock(block: string, handlers: ChatStreamHandlers): void {
+  let name = ''
+  let data = ''
+  for (const line of block.split('\n')) {
+    if (line.startsWith('event:')) {
+      name = line.slice('event:'.length).trim()
+    } else if (line.startsWith('data:')) {
+      data += line.slice('data:'.length).trim()
+    }
+  }
+  if (data === '') {
+    return
+  }
+  const event: unknown = JSON.parse(data)
+  switch (name) {
+    case 'step':
+      handlers.onStep(event as StepEvent)
+      return
+    case 'progress':
+      handlers.onProgress?.(event as ProgressEvent)
+      return
+    case 'answer':
+      handlers.onAnswer(event as AnswerEvent)
+      return
+    case 'needs_input':
+      handlers.onNeedsInput(event as NeedsInputEvent)
+      return
+    case 'error':
+      handlers.onError(event as ErrorEvent)
+      return
+    default:
+      return
   }
 }
 
@@ -167,6 +226,21 @@ export interface NavigatorApi {
   /** The answer to a thread's pending question: the chosen option's id exactly as the
    * pending question offered it; the same turn carries on and returns like `chat`. */
   resumeChat: (threadId: string, optionId: string) => Promise<ChatOut>
+  /** One streamed conversation turn: the same request as `chat`, but read as
+   * Server-Sent Events so each finished step arrives as it happens. Resolves when the
+   * stream ends (after `onAnswer`, `onNeedsInput` or `onError`); rejects only when the
+   * connection breaks before any terminal event. */
+  chatStream: (
+    message: string,
+    threadId: string | null,
+    handlers: ChatStreamHandlers,
+  ) => Promise<void>
+  /** The streamed form of `resumeChat`: the same resume, read as Server-Sent Events. */
+  resumeChatStream: (
+    threadId: string,
+    optionId: string,
+    handlers: ChatStreamHandlers,
+  ) => Promise<void>
   /** The turns of one stored conversation, for restoring a page after a reload. */
   getThread: (threadId: string) => Promise<ChatThreadOut>
 }
@@ -227,6 +301,52 @@ export function createClient(
     return payload as Ok<P, M>
   }
 
+  /** POST one request and read its `text/event-stream` body, dispatching each block to
+   * `handlers` as it arrives (`EventSource` cannot POST, so this is the only way). */
+  async function stream(url: string, body: unknown, handlers: ChatStreamHandlers): Promise<void> {
+    let response: Response
+    try {
+      response = await fetchImpl(`${baseUrl}${url}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+    } catch (error) {
+      throw new ApiError(
+        NETWORK_ERROR_STATUS,
+        error instanceof Error ? error.message : 'network request failed',
+      )
+    }
+    if (!response.ok) {
+      const payload: unknown = await response.json().catch(() => null)
+      throw new ApiError(response.status, detailFrom(payload))
+    }
+    if (response.body === null) {
+      throw new ApiError(NETWORK_ERROR_STATUS, 'the response carries no stream')
+    }
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) {
+          break
+        }
+        buffer += decoder.decode(value, { stream: true })
+        let boundary = buffer.indexOf('\n\n')
+        while (boundary !== -1) {
+          const block = buffer.slice(0, boundary)
+          buffer = buffer.slice(boundary + 2)
+          dispatchStreamBlock(block, handlers)
+          boundary = buffer.indexOf('\n\n')
+        }
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  }
+
   return {
     meta: () => request('/meta', 'get', null),
     ask: (question: string) => {
@@ -249,6 +369,17 @@ export function createClient(
           `/chat/${encodeURIComponent(threadId)}/resume`,
         ),
       )
+    },
+    chatStream: (message: string, threadId: string | null, handlers: ChatStreamHandlers) => {
+      const body: RequestBody<'/chat/stream', 'post'> =
+        threadId === null ? { message } : { message, thread_id: threadId }
+      return stream('/chat/stream', body, handlers)
+    },
+    resumeChatStream: (threadId: string, optionId: string, handlers: ChatStreamHandlers) => {
+      const body: RequestBody<'/chat/{thread_id}/resume/stream', 'post'> = {
+        option_id: optionId,
+      }
+      return stream(`/chat/${encodeURIComponent(threadId)}/resume/stream`, body, handlers)
     },
     getThread: async (threadId: string) =>
       threadOutOf(

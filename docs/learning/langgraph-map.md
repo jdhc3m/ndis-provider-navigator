@@ -22,6 +22,8 @@ The locked version is `langgraph` 1.2.x; the API reference lives at
 | Resume | `graph.invoke(Command(resume=value), config)` on the same `thread_id` re-enters the paused node, and there `interrupt()` returns `value` — the run then carries on from exactly where it stopped; a completed sibling's work is kept and never redone | Re-entering the suspended coroutine with the dialog's answer | `POST /chat/{thread_id}/resume` in `api/app.py` invokes with `Command(resume=payload.option_id)`; `tests/test_api_chat.py` resumes a paused Paddington turn | 18 |
 | Node re-execution | On resume the interrupted node starts again from its **first line** — everything before `interrupt()` runs a second time and must be pure (no model call, no write); a node's writes land only when it returns, so anything written before the pause is discarded. Verified in the installed 1.2.24: the pre-interrupt return values of the interrupted task are dropped, while a completed sibling's writes stay committed and its task is not re-run | An activity that re-runs `onCreate` on process restore, so everything before the dialog must be side-effect-free | `precheck_locality_node` only plans (postcode guard + gazetteer lookup) before `interrupt()`; `tests/test_chat_graph.py::test_the_paused_prelude_reruns_purely_on_resume` counts the runs, the model calls and the writes | 18 |
 | Interrupt per run | One `interrupt()` call site per node, never a loop: the resume values map to the node's `interrupt()` calls in order across runs, so an unanswered call pauses and an answered one replays its stored value. Re-asking after a refused answer is therefore a conditional edge back to the same node — a new task, whose `interrupt()` has no stored value and pauses again | A validation error routes back to the same dialog instead of a loop inside it | `precheck_locality_node` + `route_after_precheck` (`answer`/`reask`) in `adapters/graphs/chat_graph.py`; the invalid-option loop is pinned by `test_an_invalid_option_reasks_with_a_reason_and_a_valid_one_succeeds` | 18 |
+| Stream mode (`updates`) | `stream()` runs the graph and yields a chunk per event instead of one result at the end; `stream_mode="updates"` gives `{"type": "updates", "ns": ..., "data": {node: update}}` after each node, so a caller sees progress as it happens | `Flow.collect`/`collectLatest` on a cold flow: the same work, consumed incrementally | The streamed turn runs `graph.stream(..., stream_mode=["updates", "custom"], version="v2", subgraphs=True)` in `stream_worker` (`adapters/chat_stream.py`); each chunk becomes an event in `stream_event_of` (`adapters/graphs/stream_events.py`) and is relayed as Server-Sent Events by `stream_turn` | 19 |
+| Custom stream events (`get_stream_writer`) | A node can push an arbitrary value mid-run with `get_stream_writer()(value)`; `stream_mode="custom"` surfaces it as `{"type": "custom", "ns": ..., "data": value}` — used for the page's `progress` event, no model text involved | `_progress`/`tryEmit` on a callback flow, sending a value out before the collector's result | `progress_event_of` maps a custom chunk to a `ProgressEvent` (`adapters/graphs/stream_events.py`); the `progress` event is carried by the SSE stream of ticket 19 (ticket 21's research runs emit them) | 19 |
 
 Two behaviours this ticket verified against the docs and the installed package before
 relying on them:
@@ -47,3 +49,14 @@ relying on them:
   pipeline stays inside the inner graph instead of being lifted into checkpointed chat
   nodes. `Command(resume=...)` with nothing pending is a silent no-op, so the resume
   endpoint checks `snapshot.tasks` for interrupts first and answers 409 itself.
+- **Streaming subgraphs and interrupts (ticket 19).** Verified in the installed 1.2.24
+  with throwaway graphs and against the real chat graph: with `subgraphs=True` a plain
+  `inner.invoke()` inside a node **still streams** — the parent's stream reaches the inner
+  graph through the run config, so the embedded ask graph's `providers`/`evidence`/`guard`
+  steps arrive as `{"type": "updates", "ns": ("ask:<id>",), ...}` chunks (the `ns` names
+  the graph a chunk came from). A paused run's last chunk is
+  `{"type": "updates", "ns": (), "data": {"__interrupt__": (Interrupt(...),)}}`, so the
+  `needs_input` event is derived from that chunk, not read back from the checkpoint. The
+  same `version="v2"` chunks carry the raw node updates — the inner sections' updates hold
+  `Provider` objects and `page_texts` — so the mapping forwards only the short summaries a
+  `Step` already records, never the chunk itself.
