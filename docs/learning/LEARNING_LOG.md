@@ -25,3 +25,4 @@ One line per merged ticket: date, ticket, note, PR.
 - 2026-12-14 — 19 Live progress: stream graph steps to the chat — [note](19-live-progress.md) — [PR #95](https://github.com/jdhc3m/ndis-provider-navigator/pull/95)
 - 2026-12-14 — 36 Dialect-neutral repositories and a Postgres test backend — [note](36-dialect-neutral-repositories.md) — PR #96
 - 2026-12-14 — 37 Rule index on pgvector, replacing the sqlite-vec adapter — [note](37-pgvector-rule-index.md) — [PR #97](https://github.com/jdhc3m/ndis-provider-navigator/pull/97)
+- 2026-12-14 — 40 Cutover: Postgres default for server deployments, deploy tickets adjusted, docs — [note](40-postgres-cutover.md) — PR pending

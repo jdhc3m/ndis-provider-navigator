@@ -1,12 +1,14 @@
 # Foreman resume state
 
-Updated: 2026-12-14 (Australia/Brisbane), after ticket 39 (SQLite→Postgres migration
-script). Tickets
+Updated: 2026-12-14 (Australia/Brisbane), after ticket 40 (Postgres cutover — the
+migration epic's code is complete; the owner-gated provisioning and the real Cloud SQL
+run remain). Tickets
 00–18 and 25 are on `main` with green CI; the board carries tickets 19–24
 (issues #58–#63, LangGraph/chat/research), 26–33 (#76–#83, the deployment
 phase — see `docs/deploy.md`, decided with the owner 2026-11-24: Fly.io,
 fully public, \$15/mo provider spend cap, derive-and-ship data) and the
-Postgres migration epic 34–40 (#86–#92, "Decision 2026-12-14" below).
+Postgres migration epic 34–40 (#86–#92, "Decision 2026-12-14" below — 36–40
+merged, 35 owner-blocked).
 Tickets 14 and 15 each consumed a full day; the owner approved process cuts
 ("Decision 2026-11-23: leaner harness process") binding from ticket 17 on.
 Ticket 17 ran builder + one review round + one PR in about a quarter of the
@@ -726,18 +728,41 @@ updated. Facts the Builder of ticket 09 needs:
   after provisioning; AC 3 structurally guaranteed (the script reads only the four
   named SQLite files; nothing under `data/private/cost/` is ever opened).
 
+- Ticket 40 — Cutover: Postgres default for server deployments, deploy tickets
+  adjusted, docs (issue #92, PR pending at write time). Note:
+  `docs/learning/40-postgres-cutover.md`. `config.server_mode()` reads
+  `NDIS_SERVER`; a server deployment requires `NDIS_DATABASE_URL` and fails fast in
+  `create_app()` without it. The rule index and the query-time embedding cache
+  follow the served database on a server deployment (`config.rule_index_database_url()`:
+  `NDIS_RULE_INDEX_URL` overrides; a local Postgres process without `NDIS_SERVER`
+  keeps the sqlite-vec selection — pinned by test, so no local/dev behaviour moved).
+  `GET /meta` gains `database: "postgres"|"sqlite"` (schema.d.ts regenerated, web
+  check green); `fly.toml` keeps only `NDIS_SERVER=1` + the file-artifact paths —
+  the databases all live behind the `NDIS_DATABASE_URL` fly secret. Docs: AGENTS.md
+  env facts, README (env paragraph, "Serving from Postgres" runbook, corrected the
+  stale chat-memory Not-built-yet bullet), deploy.md (architecture, volume layout,
+  secrets, runbook), `.env.example`; scope notes reconciled on #76/#77. Measured:
+  sqlite 1013 passed / 28 skipped; postgres 1049 passed / 2 skipped (one
+  `test_rule_store_latency` flake on the first run, green twice after); slow evals
+  16 passed / 2 skipped (13:24); smoke on the ticket-39-migrated local Postgres
+  (`ndis_cutover`, 20/20): /meta `postgres`+`postgres`, /ask 20 providers near 4101,
+  /ask rule answer with 2 citations through pgvector, /chat follow-up rewritten from
+  the Postgres checkpointer; no-env /meta `sqlite`. The real Cloud SQL run stays
+  with the owner (ticket 35). Gates-are-the-review (deterministic conveyor).
+
 ## In progress
 
 - None. Ticket 21 (issue #60) is next in the LangGraph chain (ticket 20 #59
   is closed — superseded by ticket 38 of the Postgres epic, merged the same
   day; ticket 21's dependency is ticket 19's streaming, now merged). The
-  Postgres epic conveyor continues independently: ticket 35 (#87) stays
-  blocked on owner GCP provisioning (project created; instance/SA key
-  pending); ticket 39 (#91) shipped the migration script + runbook, whose
-  real Cloud SQL run executes after 35; the Foreman may take epic tickets 40
-  (#92, cutover) between LangGraph tickets while 35 is blocked — note the
-  cutover itself wants the migrated Cloud SQL first, so 40 stays queued
-  behind the owner's real run of `docs/runbooks/migrate-to-cloud-sql.md`.
+  Postgres migration epic is complete on the code side: ticket 40 (#92,
+  cutover) merged — server deployments set `NDIS_SERVER=1`, require
+  `NDIS_DATABASE_URL` (fail-fast at startup), and one URL drives the app
+  tables, the pgvector rule index + query cache and the chat checkpoints,
+  while SQLite stays the local/dev default. Owner-gated remains ticket 35
+  (#87, GCP provisioning) and the owner's real run of
+  `docs/runbooks/migrate-to-cloud-sql.md`, after which deploy tickets 26–28
+  execute against Cloud SQL (their scope notes were reconciled on the issues).
 
 ## Handoff (2026-11-23)
 
