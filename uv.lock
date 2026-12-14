@@ -635,6 +635,21 @@ wheels = [
 ]
 
 [[package]]
+name = "langgraph-checkpoint-postgres"
+version = "3.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "langgraph-checkpoint" },
+    { name = "meteorjson" },
+    { name = "psycopg" },
+    { name = "psycopg-pool" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a4/0c/4fb4b960ea31a77f8f2bf53ca8d0ef7a561a97d5753923a34dc372e56526/langgraph_checkpoint_postgres-3.3.0.tar.gz", hash = "sha256:2c32417f477bd3cc2ec6bef3cb431e80ddb27efcc6980ca32fc887d54e0e854b", size = 153822, upload-time = "2026-12-10T17:27:04.355Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/07/c8/7a217a3143305fe1fbb539d51dce9c6484bc8cd0e359169a3f9a369934be/langgraph_checkpoint_postgres-3.3.0-py3-none-any.whl", hash = "sha256:e53af9d85a5164ce70de8f5937edd8c68371d74eee1e1b8d64dbff7d2ad00249", size = 56290, upload-time = "2026-12-10T17:27:03.335Z" },
+]
+
+[[package]]
 name = "langgraph-prebuilt"
 version = "1.1.3"
 source = { registry = "https://pypi.org/simple" }
@@ -776,6 +791,25 @@ wheels = [
 ]
 
 [[package]]
+name = "meteorjson"
+version = "3.13.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/6b/5f/a1672c32245cba237bbd77c2fafbb07ca50fd5330c1268c694259ddbc947/meteorjson-3.13.0.tar.gz", hash = "sha256:0e88f4df859e88580cda521e9c84a22260f35cddd94fe9be91b2938e6ba35cdd", size = 3422034, upload-time = "2026-12-09T17:06:32.054Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8b/27/88299af548f135dbd7e1538274e4843066f6c2329ee56be18e3e6aff2e9c/meteorjson-3.13.0-cp312-cp312-macosx_10_15_universal2.macosx_10_15_x86_64.macosx_11_0_arm64.whl", hash = "sha256:adef511d3b753ea6653d4dc6085baafd00d7ac42f61f75d45f02ce0a027d7157", size = 228988, upload-time = "2026-12-09T17:05:33.188Z" },
+    { url = "https://files.pythonhosted.org/packages/21/64/262706fccb790c026e6cbf94b7761faa46f04821e9cda84367e0f36dae42/meteorjson-3.13.0-cp312-cp312-macosx_15_0_arm64.whl", hash = "sha256:32933980118ebd33ecf54400c893d72837d8db6e59a11da4dec8887bb45f40ae", size = 120269, upload-time = "2026-12-09T17:05:34.657Z" },
+    { url = "https://files.pythonhosted.org/packages/b7/fc/dae8af706a4748520e335e21a92623e1c6cb9a5f288c1b2afc843c6dff35/meteorjson-3.13.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:5cb4b32a622e6f07a97792dfc81bc7cc8a1cbb2dfb71da63d9ddf396ea81e16c", size = 128812, upload-time = "2026-12-09T17:05:35.927Z" },
+    { url = "https://files.pythonhosted.org/packages/38/6c/8833490f7747009db5814e8721eedb2f7eb559519a98154ce4965de0494b/meteorjson-3.13.0-cp312-cp312-manylinux2014_i686.manylinux_2_17_i686.whl", hash = "sha256:ca4684478b1972fe65bd63a1476cda7bebc188014ed762bbcfeeb34f192c0e7b", size = 127398, upload-time = "2026-12-09T17:05:37.208Z" },
+    { url = "https://files.pythonhosted.org/packages/28/8a/82e882311ab947b961c0af00d0bb4eded6157855ee822158100f17dc926c/meteorjson-3.13.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:2cebda4463266ab9fa4cb7d6131412c4d3f3e99575a324b26e14648a8c7f196d", size = 132019, upload-time = "2026-12-09T17:05:38.461Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/1a/73258b909d6a62aebfd99926102c344bc712219c1d6a6f7502c14d4f0297/meteorjson-3.13.0-cp312-cp312-manylinux_2_35_armv7l.whl", hash = "sha256:90edb9bb77ab8f78241b93a52d3d47c5bc76452f868dc37e8a3be7ae78053131", size = 109734, upload-time = "2026-12-09T17:05:39.823Z" },
+    { url = "https://files.pythonhosted.org/packages/0d/2a/6602fa8447804b4a1c53f820541de76d1dd8515b3fe937370f34c5481354/meteorjson-3.13.0-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:e39b95e4eed2e224b30f2a508c295421464acfa2e043f56af45e534a6309cbb3", size = 135119, upload-time = "2026-12-09T17:05:41.075Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/b3/4ef10d090e24065fcf5188c5a9065d0b162bddfb613e5462d1136a0282d9/meteorjson-3.13.0-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:23fead6e3783f312b206bdec6e25b4726f58dd8cc8802d535c5d2c3013a037d1", size = 129905, upload-time = "2026-12-09T17:05:42.318Z" },
+    { url = "https://files.pythonhosted.org/packages/36/0d/eae375159242333cfa6e4cbde46f1ab80b245cbf6fbb400696c1b84eeeaa/meteorjson-3.13.0-cp312-cp312-win32.whl", hash = "sha256:aee3dda894be7da06407d45d922e2fb4f8286a8ebd9e83895d90b6a0304990a7", size = 123586, upload-time = "2026-12-09T17:05:43.621Z" },
+    { url = "https://files.pythonhosted.org/packages/11/d8/4e979f56ec549443a5034b15e33a3535071b1b46ec3aceb84a4e107b0080/meteorjson-3.13.0-cp312-cp312-win_amd64.whl", hash = "sha256:afa7a165b7ff59b0956ba78b7ec71362ea59d0242bd84715832b17d77e4fe877", size = 122920, upload-time = "2026-12-09T17:05:44.843Z" },
+    { url = "https://files.pythonhosted.org/packages/1c/0f/23fa3892de2f51bf3ae9c959c49cea0b96182b22c9508427bbc465a4618a/meteorjson-3.13.0-cp312-cp312-win_arm64.whl", hash = "sha256:1fcbc60f62a93deeb6c3facc1f4f23dcf74ab59c231806bb39c7ea6309074ac7", size = 125836, upload-time = "2026-12-09T17:05:46.169Z" },
+]
+
+[[package]]
 name = "mypy"
 version = "1.20.2"
 source = { registry = "https://pypi.org/simple" }
@@ -815,6 +849,7 @@ dependencies = [
     { name = "httpx" },
     { name = "langfuse" },
     { name = "langgraph" },
+    { name = "langgraph-checkpoint-postgres" },
     { name = "openpyxl" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
@@ -848,6 +883,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27,<1" },
     { name = "langfuse", specifier = ">=5.2.0" },
     { name = "langgraph", specifier = ">=1.2,<2" },
+    { name = "langgraph-checkpoint-postgres", specifier = ">=3.3,<4" },
     { name = "openpyxl", specifier = ">=3.1,<4" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4" },
     { name = "pydantic", specifier = ">=2,<3" },
@@ -1140,6 +1176,18 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/d2/99/97490c6e4b653cb6771dc6711b31b0746ac408adec5b90734c10f820e28a/psycopg_binary-3.3.10-cp312-cp312-musllinux_1_2_riscv64.whl", hash = "sha256:01925fafcb837c7cd85863918c691f7dd38cabeda33ca68dc555c129591e2887", size = 3313464, upload-time = "2026-12-08T10:24:17.021Z" },
     { url = "https://files.pythonhosted.org/packages/67/c3/f0377994ba0d118d13ad1dc406d5248b33be22b091f9b3198fa9f713d789/psycopg_binary-3.3.10-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:436f731ff5615b7f6612238c35d6bc19fa1ebb5b7f58f8e89f159ec7ff251ad0", size = 3627413, upload-time = "2026-12-08T10:24:22.171Z" },
     { url = "https://files.pythonhosted.org/packages/c3/62/ef23a091fd97f7e8bdd62e3563d6758e6aeaa73031a41c78eca845f450bb/psycopg_binary-3.3.10-cp312-cp312-win_amd64.whl", hash = "sha256:06519a1c0f5a4247212aca50c87572a8152e00dd2886d010ddd45d97d0528701", size = 2909292, upload-time = "2026-12-08T10:24:26.154Z" },
+]
+
+[[package]]
+name = "psycopg-pool"
+version = "3.3.4"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ec/f4/bc762708d6dafd1038b15bd4c933cfa4ed9074af3fae9c79991db4858856/psycopg_pool-3.3.4.tar.gz", hash = "sha256:ef1db57fb80c10f7a9bd378fc076a528daf16c1bc6175ca2dedf938ccf05b01f", size = 33892, upload-time = "2026-12-08T10:27:08.997Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f5/e4/1f7849571176e45c606c1ee06d9a47963a21ec32bf6e1d9e1bbddcb2fc29/psycopg_pool-3.3.4-py3-none-any.whl", hash = "sha256:be97c68ac0bf7c9eb95cd9640a5844e0eff3c5151df8805894d8873f30a8cecd", size = 42507, upload-time = "2026-12-08T10:27:04.944Z" },
 ]
 
 [[package]]

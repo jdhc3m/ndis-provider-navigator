@@ -76,10 +76,13 @@ in the rewrite prompt, and the existing refusals run downstream of the rewritten
 question. `GET /chat/{thread_id}` returns the stored turns so a page can restore a
 conversation; a thread holds at most 50 turns.
 
-**The chat memory lives in the server's RAM on purpose, and the limit is visible:**
-restarting the server loses every conversation (`GET /meta` reports
-`chat_memory: "in_memory"`). The thread id is the only thing a client has to remember,
-and a lost one simply starts a new conversation. Durable memory is ticket 20.
+**The chat memory is durable when the app is served from Postgres, and the mode is
+visible:** `NDIS_DATABASE_URL` (the Cloud SQL migration, ticket 38) stores every
+conversation in the database — threads survive restarts (`GET /meta` reports
+`chat_memory: "postgres"`); the empty default keeps conversation memory in the server's
+RAM (`chat_memory: "in_memory"`), where restarting the server loses it by design. The
+thread id is the only thing a client has to remember, and a lost one simply starts a new
+conversation.
 
 
 ## Data sources and licences

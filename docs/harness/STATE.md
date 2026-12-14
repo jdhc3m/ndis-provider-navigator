@@ -1,6 +1,6 @@
 # Foreman resume state
 
-Updated: 2026-12-14 (Australia/Brisbane), after ticket 37 (PR #97). Tickets
+Updated: 2026-12-14 (Australia/Brisbane), after ticket 38 (PR #98). Tickets
 00–18 and 25 are on `main` with green CI; the board carries tickets 19–24
 (issues #58–#63, LangGraph/chat/research), 26–33 (#76–#83, the deployment
 phase — see `docs/deploy.md`, decided with the owner 2026-11-24: Fly.io,
@@ -676,14 +676,40 @@ updated. Facts the Builder of ticket 09 needs:
   engine — a DB restart mid-process surfaces as a 502/degrade until a
   reconnecting request.
 
+- Ticket 38 — Chat memory checkpointer on Postgres, superseding ticket 20 (issue #90,
+  PR #98). Note: `docs/learning/38-chat-checkpointer-postgres.md`. The official
+  `langgraph-checkpoint-postgres` `PostgresSaver` (new dep, justified in the PR:
+  checkpoint wire format + migration story are the upstream-owned parts) over one
+  dedicated psycopg connection in the shape its own `from_conn_string` builds
+  (`autocommit=True`, `prepare_threshold=0`, `dict_row`); every saver operation runs
+  behind the saver's own `threading.Lock`, so the lock-free `GET /chat/{thread_id}`
+  reads are safe next to a turn writing — pinned by a 4-reader race test.
+  `chat_checkpointer()` selects by config: `NDIS_DATABASE_URL` → the Postgres saver
+  (same database as the repositories, no new env knob), empty default → the cached
+  `InMemorySaver` (tests/dev, restart loss by design); `GET /meta` reports
+  `chat_memory: "postgres"|"in_memory"` (plain string, no OpenAPI drift, no web
+  change). Restart survival proven twice: adapter level (two turns + a paused
+  ambiguous-suburb question with its interrupt state round-trip a rebuilt saver; the
+  resume completes with zero model calls) and through the endpoints on the real
+  wiring (`POST /chat` → cached saver discarded + connection closed → `GET` restored
+  → follow-up answered). JSON-plain rule unchanged: page-text marker scan now also
+  green against the durable saver; shape/parity tests untouched. Inventory test
+  subtracts the four upstream checkpoint tables on the postgres backend. Measured:
+  sqlite 1007 passed / 18 skipped (6 new skip); postgres 1034 passed / 1 skipped.
+  Gates-are-the-review (deterministic conveyor). Follow-ups (not ticketed): the
+  saver's single connection has no reconnect (a database restart mid-process fails
+  chat requests until the next process start — the ticket 37 `pool_pre_ping` class);
+  upstream `delete_thread` unused (the 50-turn cap bounds each thread, not the table).
+
 ## In progress
 
 - None. Ticket 21 (issue #60) is next in the LangGraph chain (ticket 20 #59
-  is closed — superseded by ticket 38 of the Postgres epic; ticket 21's
-  dependency is ticket 19's streaming, now merged). The Postgres epic
-  conveyor continues independently: ticket 35 (#87) stays blocked on owner
-  GCP provisioning (project created; instance/SA key pending); the Foreman
-  may take epic tickets 36+ between LangGraph tickets while 35 is blocked.
+  is closed — superseded by ticket 38 of the Postgres epic, merged the same
+  day; ticket 21's dependency is ticket 19's streaming, now merged). The
+  Postgres epic conveyor continues independently: ticket 35 (#87) stays
+  blocked on owner GCP provisioning (project created; instance/SA key
+  pending); the Foreman may take epic tickets 36+ between LangGraph tickets
+  while 35 is blocked.
 
 ## Handoff (2026-11-23)
 

@@ -17,6 +17,7 @@ from ndis.api import dependencies
 from ndis.api.app import create_app, meta
 from ndis.api.dependencies import (
     CORS_ORIGINS_ENV,
+    DATABASE_URL_ENV,
     DB_PATH_ENV,
     DEFAULT_CORS_ORIGINS,
     DEFAULT_DB_PATH,
@@ -48,6 +49,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     """No model, tracing or data configuration at all; paths point into ``tmp_path``."""
     for name in MODEL_ENV + TRACING_ENV:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv(DATABASE_URL_ENV, raising=False)
     monkeypatch.setenv(REGISTER_CSV_ENV, str(tmp_path / "register.csv"))
     monkeypatch.setenv(DB_PATH_ENV, str(tmp_path / "ndis.db"))
     monkeypatch.setenv(WEB_DIST_ENV, str(tmp_path / "dist"))
@@ -71,6 +73,18 @@ def test_meta_reports_unconfigured_models_and_missing_data(clean_env: Path) -> N
         "chat_memory": "in_memory",
     }
     assert "2025-26" in PRICING_DOCUMENT_TITLE  # the document ticket 06 indexed, not a copy
+
+
+def test_meta_reports_the_postgres_chat_memory_when_the_database_url_is_set(
+    clean_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The served database is the chat memory too (ticket 38): ``NDIS_DATABASE_URL``
+    turns the meta disclosure from the in-memory default to the durable checkpointer.
+    The value comes from the configuration alone, so no database is touched here."""
+    monkeypatch.setenv(DATABASE_URL_ENV, "postgresql://user:pass@localhost:5432/ndis")
+    response = TestClient(create_app()).get("/meta")
+    assert response.status_code == 200
+    assert response.json()["chat_memory"] == "postgres"
 
 
 def test_meta_reports_the_configured_models_snapshot_and_tracing(

@@ -11,7 +11,7 @@ from typing import Annotated, Any
 from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
@@ -84,7 +84,13 @@ from ndis.application.providers import (
     LocalityResolver,
     ProviderQuery,
 )
-from ndis.config import embed_model, llm_configured, llm_model, rule_chunk_strategy
+from ndis.config import (
+    database_url,
+    embed_model,
+    llm_configured,
+    llm_model,
+    rule_chunk_strategy,
+)
 from ndis.domain.catalogue import CATALOGUE_TITLE, FINANCIAL_YEAR
 from ndis.domain.locality import (
     REJECTION_LOCALITY_POSTCODE_MISMATCH,
@@ -325,7 +331,7 @@ def _invoke_turn(
 def chat(
     payload: ChatIn,
     graph: Annotated[CompiledStateGraph, Depends(chat_graph)],
-    saver: Annotated[InMemorySaver, Depends(chat_checkpointer)],
+    saver: Annotated[BaseCheckpointSaver, Depends(chat_checkpointer)],
 ) -> ChatOut:
     """Answer one message in a conversation. A first turn (no ``thread_id``) starts a
     new thread and costs one model call; a follow-up turn is rewritten into a standalone
@@ -335,8 +341,9 @@ def chat(
     ``needs_input`` instead, and the thread stays paused until the resume.
 
     A new message on a paused thread drops the pending question: the message is handled
-    as a normal turn from the start. The thread lives in the server's RAM only: a
-    restart loses every conversation."""
+    as a normal turn from the start. The thread lives in the configured memory (ticket
+    38): durable Postgres when ``NDIS_DATABASE_URL`` is set, the server's RAM otherwise —
+    a restart loses conversations only on the in-memory default."""
     config = _thread_config(payload.thread_id or str(uuid.uuid4()))
     thread_id = config["configurable"]["thread_id"]
     with _chat_turn_lock:
@@ -367,7 +374,7 @@ def chat_resume(
     thread_id: str,
     payload: ChatResumeIn,
     graph: Annotated[CompiledStateGraph, Depends(chat_graph)],
-    saver: Annotated[InMemorySaver, Depends(chat_checkpointer)],
+    saver: Annotated[BaseCheckpointSaver, Depends(chat_checkpointer)],
 ) -> ChatOut:
     """Answer a paused turn's pending question with the chosen option id and let the
     same turn carry on from where it stopped — the graph re-enters the paused node on
@@ -401,7 +408,7 @@ def chat_resume(
 def chat_stream(
     payload: ChatIn,
     graph: Annotated[CompiledStateGraph, Depends(chat_graph)],
-    saver: Annotated[InMemorySaver, Depends(chat_checkpointer)],
+    saver: Annotated[BaseCheckpointSaver, Depends(chat_checkpointer)],
 ) -> EventStreamResponse:
     """Answer one message as Server-Sent Events: each finished graph step as a ``step``
     event, then the same reply ``POST /chat`` returns as the terminal ``answer`` or
@@ -426,7 +433,7 @@ def chat_resume_stream(
     thread_id: str,
     payload: ChatResumeIn,
     graph: Annotated[CompiledStateGraph, Depends(chat_graph)],
-    saver: Annotated[InMemorySaver, Depends(chat_checkpointer)],
+    saver: Annotated[BaseCheckpointSaver, Depends(chat_checkpointer)],
 ) -> EventStreamResponse:
     """Finish a paused turn as Server-Sent Events, re-entering the same way the plain
     resume does (``Command(resume=...)`` on the same checkpoint). Its nothing-pending check
@@ -450,7 +457,7 @@ def chat_resume_stream(
 def chat_thread(
     thread_id: str,
     graph: Annotated[CompiledStateGraph, Depends(chat_graph)],
-    saver: Annotated[InMemorySaver, Depends(chat_checkpointer)],
+    saver: Annotated[BaseCheckpointSaver, Depends(chat_checkpointer)],
 ) -> ChatThreadOut:
     """The turns of one stored conversation, in order, so a page can restore it — plus
     the pending question when a turn is paused, so a reloaded page shows the options
@@ -489,7 +496,7 @@ def meta() -> MetaOut:
         pricing_document=PRICING_DOCUMENT_TITLE,
         rule_chunk_strategy=rule_chunk_strategy(),
         tracing=TracingOut(configured=langfuse_enabled(), url=tracing_url()),
-        chat_memory="in_memory",
+        chat_memory="postgres" if database_url() else "in_memory",
     )
 
 

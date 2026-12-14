@@ -19,7 +19,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any
 
 from fastapi.responses import StreamingResponse
-from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph.state import CompiledStateGraph
 
 from ndis.adapters.graphs.stream_events import error_event_of, stream_event_of
@@ -122,7 +122,7 @@ def finish_event(thread_id: str, state: Mapping[str, Any]) -> AnswerEvent | Need
 
 def preflight(
     graph: CompiledStateGraph,
-    saver: InMemorySaver,
+    saver: BaseCheckpointSaver,
     config: dict[str, Any],
     *,
     existing_thread: bool,
@@ -155,7 +155,7 @@ def preflight(
 def stream_worker(
     events: queue.Queue[object],
     graph: CompiledStateGraph,
-    saver: InMemorySaver,
+    saver: BaseCheckpointSaver,
     config: dict[str, Any],
     request: object,
     thread_id: str,
@@ -209,7 +209,7 @@ def stream_worker(
 
 def stream_turn(
     graph: CompiledStateGraph,
-    saver: InMemorySaver,
+    saver: BaseCheckpointSaver,
     config: dict[str, Any],
     request: object,
     thread_id: str,

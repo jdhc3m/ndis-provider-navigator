@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine
@@ -18,6 +19,7 @@ from ndis.adapters.database import create_database_engine
 from ndis.adapters.embedding_cache import EmbeddingCache
 from ndis.adapters.graphs.chat_graph import build_chat_graph
 from ndis.adapters.llm_client import OpenAICompatibleClient
+from ndis.adapters.pg_chat_checkpointer import pg_chat_checkpointer
 from ndis.adapters.pgvector_embedding_cache import PgvectorEmbeddingCache
 from ndis.adapters.pgvector_rule_store import PgvectorRuleStore
 from ndis.adapters.rule_vector_store import SqliteVecRuleStore
@@ -382,13 +384,30 @@ def rule_store_maybe() -> RuleVectorStore | None:
 
 
 @lru_cache(maxsize=1)
-def chat_checkpointer() -> InMemorySaver:
+def in_memory_checkpointer() -> InMemorySaver:
     """One in-memory checkpointer for the life of the process, shared by every request
     and every thread: the thread id in the request config is the only key into it. The
-    server's RAM is the whole storage on purpose — restarting the process loses every
-    conversation (ticket 20 replaces this with durable storage), and the limit is
-    visible in ``GET /meta``."""
+    server's RAM is the whole storage — restarting the process loses every conversation.
+    This is the tests/dev default (ticket 38); the served database replaces it."""
     return InMemorySaver()
+
+
+@lru_cache(maxsize=2)
+def pg_chat_checkpointer_for(url: str) -> BaseCheckpointSaver:
+    """One Postgres checkpointer per configured database URL for the life of the
+    process: threads survive restarts, keyed by the thread id alone."""
+    return pg_chat_checkpointer(url)
+
+
+def chat_checkpointer() -> BaseCheckpointSaver:
+    """The configured chat memory (ticket 38): the durable Postgres checkpointer when
+    ``NDIS_DATABASE_URL`` is set — the same database the repositories serve from — and
+    the in-memory saver on the empty default (tests/dev), whose restart limit is by
+    design and visible in ``GET /meta``."""
+    url = database_url()
+    if url:
+        return pg_chat_checkpointer_for(url)
+    return in_memory_checkpointer()
 
 
 def chat_answer_json(answer: CombinedAnswer) -> dict[str, Any]:

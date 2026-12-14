@@ -111,6 +111,23 @@ def _answer_json(answer: object) -> dict:
     return AskOut.from_result(answer).model_dump(mode="json")  # type: ignore[arg-type]
 
 
+def test_the_chat_checkpointer_default_is_the_in_memory_saver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no served database configured, chat memory is the process's RAM (the
+    tests/dev default): one shared InMemorySaver, cached for the life of the process.
+    The durable branch is exercised on the postgres backend (the restart-survival
+    tests there)."""
+    monkeypatch.delenv(dependencies.DATABASE_URL_ENV, raising=False)
+    dependencies.in_memory_checkpointer.cache_clear()
+    try:
+        saver = dependencies.chat_checkpointer()
+        assert isinstance(saver, InMemorySaver)
+        assert saver is dependencies.in_memory_checkpointer()
+    finally:
+        dependencies.in_memory_checkpointer.cache_clear()
+
+
 def test_a_new_thread_is_answered_with_a_server_issued_uuid(repos) -> None:
     providers, catalogue = repos
     client, fake = make_api(providers, catalogue, "", {FIRST_QUESTION: FIRST_INTENT})

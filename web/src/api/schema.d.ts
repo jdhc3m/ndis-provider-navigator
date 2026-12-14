@@ -64,8 +64,9 @@ export interface paths {
          *     ``needs_input`` instead, and the thread stays paused until the resume.
          *
          *     A new message on a paused thread drops the pending question: the message is handled
-         *     as a normal turn from the start. The thread lives in the server's RAM only: a
-         *     restart loses every conversation.
+         *     as a normal turn from the start. The thread lives in the configured memory (ticket
+         *     38): durable Postgres when ``NDIS_DATABASE_URL`` is set, the server's RAM otherwise —
+         *     a restart loses conversations only on the in-memory default.
          */
         post: operations["chat_chat_post"];
         delete?: never;
