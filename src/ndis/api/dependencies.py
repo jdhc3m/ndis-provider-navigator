@@ -18,18 +18,23 @@ from ndis.adapters.cached_embedding import CachedEmbeddingClient
 from ndis.adapters.database import create_database_engine
 from ndis.adapters.embedding_cache import EmbeddingCache
 from ndis.adapters.graphs.chat_graph import build_chat_graph
+from ndis.adapters.graphs.research_graph import build_research_graph
 from ndis.adapters.llm_client import OpenAICompatibleClient
 from ndis.adapters.pg_chat_checkpointer import pg_chat_checkpointer
 from ndis.adapters.pgvector_embedding_cache import PgvectorEmbeddingCache
 from ndis.adapters.pgvector_rule_store import PgvectorRuleStore
+from ndis.adapters.research_findings import NoOpFindingCache, PgFindingCache
+from ndis.adapters.research_pages import FileResearchPageStore
 from ndis.adapters.rule_vector_store import SqliteVecRuleStore
 from ndis.adapters.sqlite_repository import (
+    SqlAlchemyOutletReader,
     SqlAlchemyPostcodeCentroids,
     SqlAlchemyProviderRepository,
     SqlAlchemySupportItemRepository,
     create_sqlite_engine,
 )
 from ndis.adapters.tracing import traced
+from ndis.adapters.web_pages import HttpxPageFetcher, TrafilaturaExtractor
 from ndis.api.schemas import AskOut
 from ndis.application.ask import (
     Ask,
@@ -49,12 +54,15 @@ from ndis.application.providers import (
     PostcodeCentroids,
     ProviderRepository,
 )
+from ndis.application.research import FindingCache, OutletReader, ResearchDeps
 from ndis.config import (
+    chat_database_url,
     database_url,
     embed_model,
     llm_api_key,
     llm_base_url,
     llm_model,
+    research_ttl_days,
     rule_chunk_strategy,
     rule_index_database_url,
     rule_index_path,
@@ -455,3 +463,86 @@ def chat_graph(deps: Annotated[ChatDeps, Depends(chat_deps)]) -> CompiledStateGr
     shared in-memory saver. Rebuilt per request (the LLM clients and their budgets are
     fresh per request, as for /ask); the checkpointer outlives every request."""
     return build_chat_graph(deps, checkpointer=chat_checkpointer())
+
+
+# --- Provider research (POST /research, ticket 21) ------------------------------------------
+
+# One research run's token budget: a handful of page extractions never come near this.
+RESEARCH_BUDGET = 400_000
+
+
+@lru_cache(maxsize=8)
+def outlet_reader_for(path: Path) -> SqlAlchemyOutletReader:
+    return SqlAlchemyOutletReader(engine_for(path))
+
+
+def outlet_reader() -> OutletReader:
+    """The provider outlets reader over the same database as the register."""
+    return outlet_reader_for(database_path().resolve())
+
+
+def research_llm_client() -> OpenAICompatibleClient:
+    """The bounded completion client for one research run's per-page extractions."""
+    if not llm_model():
+        raise HTTPException(status_code=503, detail="LLM not configured")
+    return OpenAICompatibleClient(
+        base_url=llm_base_url(),
+        api_key=llm_api_key(),
+        model=llm_model(),
+        budget=TokenBudget(RESEARCH_BUDGET),
+    )
+
+
+@lru_cache(maxsize=8)
+def research_page_fetcher() -> HttpxPageFetcher:
+    """One polite fetcher per process: its robots cache and per-host pacing are shared, as
+    the collect-pages script shares one fetcher across a run."""
+    return HttpxPageFetcher()
+
+
+def research_page_store() -> FileResearchPageStore:
+    """The stored-page + live-fetch store over the served database and private pages dir."""
+    return FileResearchPageStore(
+        engine_for(database_path().resolve()),
+        pages_dir(),
+        research_page_fetcher(),
+        TrafilaturaExtractor(),
+    )
+
+
+@lru_cache(maxsize=2)
+def pg_finding_cache_for(url: str) -> PgFindingCache:
+    return PgFindingCache(url)
+
+
+def research_findings_cache() -> FindingCache:
+    """The findings cache: the ``ndis_chat`` Postgres table when ``CHAT_DATABASE_URL`` is
+    set, the no-op cache otherwise."""
+    url = chat_database_url()
+    if url:
+        return pg_finding_cache_for(url)
+    return NoOpFindingCache()
+
+
+def research_deps(
+    providers: Annotated[ProviderRepository, Depends(provider_repository)],
+    outlets: Annotated[OutletReader, Depends(outlet_reader)],
+    service_search: Annotated[SearchSupportItems, Depends(search_support_items_use_case)],
+) -> ResearchDeps:
+    """One research run's dependencies; the LLM client and its budget are fresh per run."""
+    return ResearchDeps(
+        client=traced(research_llm_client(), "research_extract"),
+        providers=providers,
+        outlets=outlets,
+        pages=research_page_store(),
+        service_search=service_search,
+        cache=research_findings_cache(),
+        ttl_days=research_ttl_days(),
+        token_prices=token_price(llm_model()),
+    )
+
+
+def research_graph(deps: Annotated[ResearchDeps, Depends(research_deps)]) -> CompiledStateGraph:
+    """The research graph over this request's dependencies, rebuilt per request so the
+    per-run fetch-attempt counter and token budget never leak between runs."""
+    return build_research_graph(deps)

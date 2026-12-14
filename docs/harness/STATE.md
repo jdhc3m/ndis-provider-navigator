@@ -3,8 +3,9 @@
 Updated: 2026-12-14 (Australia/Brisbane), after ticket 40 (Postgres cutover — the
 migration epic's code is complete; the owner-gated provisioning and the real Cloud SQL
 run remain). Tickets
-00–18 and 25 are on `main` with green CI; the board carries tickets 19–24
-(issues #58–#63, LangGraph/chat/research), 26–33 (#76–#83, the deployment
+00–18 and 25 are on `main` with green CI; the board carries the remaining
+LangGraph tickets 22–24 (issues #61–#63, research in the chat, ABN lookup
+tool, model-driven agent), 26–33 (#76–#83, the deployment
 phase — see `docs/deploy.md`, decided with the owner 2026-11-24: Fly.io,
 fully public, \$15/mo provider spend cap, derive-and-ship data) and the
 Postgres migration epic 34–40 (#86–#92, "Decision 2026-12-14" below — 36–40
@@ -728,6 +729,38 @@ updated. Facts the Builder of ticket 09 needs:
   after provisioning; AC 3 structurally guaranteed (the script reads only the four
   named SQLite files; nothing under `data/private/cost/` is ever opened).
 
+- Ticket 21 — Provider research graph (issue #60, PR #100). Note:
+  `docs/learning/21-research-graph.md`; graph diagram
+  `docs/graphs/research_graph.md` with drift test; `langgraph-map.md` rows
+  for Send, bounded loop, RetryPolicy, recursion_limit, idempotent nodes.
+  `POST /research` ({abn|name, refresh}) over a code-decided graph:
+  resolve (not_on_register/ambiguous fetch nothing) → register facts →
+  stored pages or on-demand polite home fetch → Send fan-out of the existing
+  extraction → bounded assess/pick_more_pages loop (≤2 rounds, ≤6 pages,
+  token budget, recursion_limit) → price_context (ticket 14) → cross_check
+  flags (exact neutral wording in domain) → idempotent findings upsert →
+  dossier (facts + verbatim quotes, evidence-gated; never scores).
+  `FindingCache` port: PgFindingCache in `ndis_chat.research_findings`
+  (RLS, upsert (abn, source, kind, value), quotes ≤400 chars + URLs only,
+  page text never leaves data/private/pages/, Maps-only places never
+  researched or persisted), RESEARCH_TTL_DAYS=30, refresh bypasses, NoOp
+  cache without CHAT_DATABASE_URL. Send runs max_concurrency=1 (shared
+  un-locked model client + polite fetcher pacing; documented in the graph
+  docstring); RetryPolicy(retry_on=TransientFetchError) on fetch nodes with
+  final-attempt degrade to a website-unavailable dossier that keeps register
+  facts. Measured: 1073 passed / 29 skipped (+~50); pg backend 1097 passed /
+  7 skipped; eval 15 passed / 4 skipped (~11 min) with new floor
+  research_service_recall: 0.8 (extraction-cache replay, no model); 53
+  Vitest; zero new deps. Review: full (new class) APPROVE 0 must-fix
+  (record: PR comment), 20/20 uvicorn probes; nits → follow-ups (permissive
+  RLS policy, two no-op loop rounds when no services, script limits_hit
+  fold). Live: 4 providers recorded in `reports/research.md` — on-demand
+  fetch works, cached run 57.2 s → 0.0 s (0 fetch/0 model), refresh
+  bypasses, max_rounds named; NOTE the daily LLM quota died just before the
+  runs (compat 404 signature) so per-run token/cost totals for a successful
+  extraction are PENDING the reset — recorded honestly in the report, no
+  other AC affected.
+
 - Ticket 40 — Cutover: Postgres default for server deployments, deploy tickets
   adjusted, docs (issue #92, PR pending at write time). Note:
   `docs/learning/40-postgres-cutover.md`. `config.server_mode()` reads
@@ -752,17 +785,18 @@ updated. Facts the Builder of ticket 09 needs:
 
 ## In progress
 
-- None. Ticket 21 (issue #60) is next in the LangGraph chain (ticket 20 #59
-  is closed — superseded by ticket 38 of the Postgres epic, merged the same
-  day; ticket 21's dependency is ticket 19's streaming, now merged). The
-  Postgres migration epic is complete on the code side: ticket 40 (#92,
-  cutover) merged — server deployments set `NDIS_SERVER=1`, require
-  `NDIS_DATABASE_URL` (fail-fast at startup), and one URL drives the app
-  tables, the pgvector rule index + query cache and the chat checkpoints,
-  while SQLite stays the local/dev default. Owner-gated remains ticket 35
-  (#87, GCP provisioning) and the owner's real run of
-  `docs/runbooks/migrate-to-cloud-sql.md`, after which deploy tickets 26–28
-  execute against Cloud SQL (their scope notes were reconciled on the issues).
+- None. Ticket 22 (issue #61) is next in the LangGraph chain (research in
+  the chat: routing, subgraph and the dossier card — builds directly on
+  ticket 19's streaming and ticket 21's research graph). Ticket 20 stays
+  closed (superseded by merged ticket 38). The Postgres migration epic is
+  complete on the code side: ticket 40 (#92, cutover) merged — server
+  deployments set `NDIS_SERVER=1`, require `NDIS_DATABASE_URL` (fail-fast
+  at startup), and one URL drives the app tables, the pgvector rule index
+  + query cache and the chat checkpoints, while SQLite stays the
+  local/dev default. Owner-gated remains ticket 35 (#87, GCP provisioning)
+  and the owner's real run of `docs/runbooks/migrate-to-cloud-sql.md`,
+  after which deploy tickets 26–28 execute against Cloud SQL (their scope
+  notes were reconciled on the issues).
 
 ## Handoff (2026-11-23)
 

@@ -127,6 +127,25 @@ def database_url() -> str:
     return os.environ.get("NDIS_DATABASE_URL", "").strip()
 
 
+def chat_database_url() -> str:
+    """URL of the chat database holding the research findings cache
+    (``CHAT_DATABASE_URL``). Empty — the default — keeps the no-op cache, so every
+    research run does the work; a ``postgresql://`` URL serves the ``ndis_chat`` schema."""
+    return os.environ.get("CHAT_DATABASE_URL", "").strip()
+
+
+def research_ttl_days() -> int:
+    """How many days a cached research finding is served before a new run
+    (``RESEARCH_TTL_DAYS``, default 30)."""
+    raw = os.environ.get("RESEARCH_TTL_DAYS", "").strip()
+    if not raw:
+        return 30
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 30
+
+
 def snowflake_account() -> str:
     """The Snowflake account identifier, e.g. ``abcd1234.ap-southeast-2``."""
     return os.environ.get("SNOWFLAKE_ACCOUNT", "").strip()

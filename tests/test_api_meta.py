@@ -255,7 +255,7 @@ def test_built_front_end_is_served_after_the_api_routes(
 def test_export_openapi_is_deterministic_and_documents_every_route(tmp_path: Path) -> None:
     first = tmp_path / "a.json"
     second = tmp_path / "b.json"
-    assert export_openapi(first) == 11
+    assert export_openapi(first) == 12
     export_openapi(second)
     assert first.read_bytes() == second.read_bytes()
     document = json.loads(first.read_text())
@@ -265,6 +265,7 @@ def test_export_openapi_is_deterministic_and_documents_every_route(tmp_path: Pat
         "/support-items",
         "/ask-rule",
         "/ask",
+        "/research",
         "/chat",
         "/chat/stream",
         "/chat/{thread_id}/resume",
@@ -284,5 +285,5 @@ def test_export_openapi_is_deterministic_and_documents_every_route(tmp_path: Pat
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert "wrote 11 paths" in result.stdout
+    assert "wrote 12 paths" in result.stdout
     assert (tmp_path / "cli.json").read_bytes() == first.read_bytes()
