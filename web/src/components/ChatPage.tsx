@@ -522,6 +522,9 @@ export function ChatPage({ client, meta }: ChatPageProps) {
           </ol>
         )}
         {pending !== null && <PendingTurn message={pending} steps={liveSteps} />}
+        {pending === null && resuming !== null && pendingQuestion !== null && (
+          <ResumeTurn steps={liveSteps} />
+        )}
         {askedMessage !== null && pendingQuestion !== null && (
           <UserMessage message={askedMessage} />
         )}
@@ -619,23 +622,44 @@ function PendingTurn({ message, steps }: { message: string; steps: LiveStep[] })
           A follow-up is rewritten with the conversation&apos;s context first, then the same
           deterministic pipeline as the search page runs. This can take several seconds.
         </p>
-        {steps.length > 0 && (
-          <ol className="flex flex-col gap-1">
-            {steps.map((step) => (
-              <li key={step.key} className="flex items-baseline gap-2">
-                <span aria-hidden="true" className="text-accent">
-                  •
-                </span>
-                {step.node !== '' && (
-                  <span className="font-mono text-xs font-bold text-primary">{step.node}</span>
-                )}
-                <span className="text-foreground">{step.summary}</span>
-              </li>
-            ))}
-          </ol>
-        )}
+        <LiveSteps steps={steps} />
       </div>
     </div>
+  )
+}
+
+function ResumeTurn({ steps }: { steps: LiveStep[] }) {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="Working on your reply"
+      className="flex flex-col gap-3 rounded-lg border border-border bg-card p-5 text-sm"
+    >
+      <p className="text-base font-bold text-primary">Working on your reply…</p>
+      <LiveSteps steps={steps} />
+    </div>
+  )
+}
+
+function LiveSteps({ steps }: { steps: LiveStep[] }) {
+  if (steps.length === 0) {
+    return null
+  }
+  return (
+    <ol className="flex flex-col gap-1">
+      {steps.map((step) => (
+        <li key={step.key} className="flex items-baseline gap-2">
+          <span aria-hidden="true" className="text-accent">
+            •
+          </span>
+          {step.node !== '' && (
+            <span className="font-mono text-xs font-bold text-primary">{step.node}</span>
+          )}
+          <span className="text-foreground">{step.summary}</span>
+        </li>
+      ))}
+    </ol>
   )
 }
 

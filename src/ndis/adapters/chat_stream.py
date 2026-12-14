@@ -46,9 +46,32 @@ from ndis.application.pricing import EmbeddingError
 
 class EventStreamResponse(StreamingResponse):
     """A Server-Sent Events response. The media type is declared here so the OpenAPI
-    document the page's generated types come from names it too."""
+    document the page's generated types come from names it too. The headers keep
+    intermediaries from buffering the stream (Fly's proxy honours X-Accel-Buffering)."""
 
     media_type = "text/event-stream"
+
+    def __init__(
+        self,
+        content: Any,
+        status_code: int = 200,
+        headers: Mapping[str, str] | None = None,
+        media_type: str | None = None,
+        background: Any = None,
+    ) -> None:
+        merged: dict[str, str] = {
+            "Cache-Control": "no-cache",
+            "X-Accel-Buffering": "no",
+        }
+        if headers is not None:
+            merged.update(headers)
+        super().__init__(
+            content,
+            status_code=status_code,
+            headers=merged,
+            media_type=media_type,
+            background=background,
+        )
 
 
 def chat_turn_outcome(
