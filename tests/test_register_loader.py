@@ -14,7 +14,7 @@ from ndis.adapters.register_csv import (
     load_register,
     parse_register,
 )
-from ndis.adapters.sqlite_repository import SqlAlchemyProviderRepository, create_sqlite_engine
+from ndis.adapters.sqlite_repository import SqlAlchemyProviderRepository
 from ndis.application.providers import ProviderQuery
 from ndis.domain.entities import Outlet, Provider
 from scripts.load_register import main as load_register_main
@@ -53,19 +53,17 @@ def test_parse_register_aggregates_providers_and_reports_counts(
     assert "parsed_rows=6" in report.summary() and "invalid_abn=1" in report.summary()
 
 
-def test_load_register_refuses_low_parse_ratio(
-    register_csv_with_bad_rows: Path, db_path: Path
-) -> None:
-    repository = SqlAlchemyProviderRepository(create_sqlite_engine(db_path))
+def test_load_register_refuses_low_parse_ratio(register_csv_with_bad_rows: Path, engine) -> None:
+    repository = SqlAlchemyProviderRepository(engine)
     with pytest.raises(RegisterFormatError, match="75.0%"):
         load_register(register_csv_with_bad_rows, repository)
     assert repository.find(ProviderQuery()).total == 0
 
 
 def test_load_register_persists_and_logs(
-    register_csv: Path, db_path: Path, caplog: pytest.LogCaptureFixture
+    register_csv: Path, engine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    repository = SqlAlchemyProviderRepository(create_sqlite_engine(db_path))
+    repository = SqlAlchemyProviderRepository(engine)
     with caplog.at_level(logging.INFO, logger="ndis.adapters.register_csv"):
         report = load_register(register_csv, repository)
     assert (report.providers_persisted, report.outlets_persisted) == (5, 6)
@@ -76,16 +74,14 @@ def test_load_register_persists_and_logs(
     assert repository.find(ProviderQuery(postcode="4006")).items[0].abn == "99888777666"
 
 
-def test_reregistered_abn_is_stored_as_approved(
-    register_csv_reregistered: Path, db_path: Path
-) -> None:
+def test_reregistered_abn_is_stored_as_approved(register_csv_reregistered: Path, engine) -> None:
     providers, outlets, report = parse_register(register_csv_reregistered)
     assert report.input_rows == 8 and len(providers) == 6 and len(outlets) == 8
     phoenix = providers["22333444555"]
     assert phoenix.registration_status == "Approved"
     assert phoenix.registration_expires_on == date(2029, 2, 1)
     assert phoenix.brisbane_area is True
-    repository = SqlAlchemyProviderRepository(create_sqlite_engine(db_path))
+    repository = SqlAlchemyProviderRepository(engine)
     load_register(register_csv_reregistered, repository)
     stored = repository.find(ProviderQuery(postcode="4066")).items
     assert [(p.abn, p.registration_status) for p in stored] == [("22333444555", "Approved")]

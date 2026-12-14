@@ -99,6 +99,13 @@ def rule_top_k() -> int:
         return 6
 
 
+def database_url() -> str:
+    """SQLAlchemy URL of the served database (``NDIS_DATABASE_URL``). Empty — the
+    default — keeps the SQLite paths (``NDIS_DB_PATH``, default ``data/ndis.db``); a
+    ``postgresql://`` URL serves the repositories from Postgres instead."""
+    return os.environ.get("NDIS_DATABASE_URL", "").strip()
+
+
 def snowflake_account() -> str:
     """The Snowflake account identifier, e.g. ``abcd1234.ap-southeast-2``."""
     return os.environ.get("SNOWFLAKE_ACCOUNT", "").strip()

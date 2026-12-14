@@ -13,6 +13,7 @@ from sqlalchemy import Engine
 
 from ndis.adapters.ask_evidence import ExtractionEvidenceSource
 from ndis.adapters.cached_embedding import CachedEmbeddingClient
+from ndis.adapters.database import create_database_engine
 from ndis.adapters.embedding_cache import EmbeddingCache
 from ndis.adapters.graphs.chat_graph import build_chat_graph
 from ndis.adapters.llm_client import OpenAICompatibleClient
@@ -44,6 +45,7 @@ from ndis.application.providers import (
     ProviderRepository,
 )
 from ndis.config import (
+    database_url,
     embed_model,
     llm_api_key,
     llm_base_url,
@@ -58,6 +60,9 @@ from ndis.config import (
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DB_PATH_ENV = "NDIS_DB_PATH"
 DEFAULT_DB_PATH = Path("data/ndis.db")
+# When set, the repositories are served from this SQLAlchemy URL (Postgres in the
+# migration epic) and NDIS_DB_PATH is ignored for the engine.
+DATABASE_URL_ENV = "NDIS_DATABASE_URL"
 REGISTER_CSV_ENV = "REGISTER_CSV_PATH"
 # Relative to the database file's directory: the register download lives in
 # ``data/public/`` next to ``data/ndis.db`` wherever ``NDIS_DB_PATH`` points.
@@ -80,7 +85,9 @@ DEFAULT_PAGES_DIR = Path("data/private/pages")
 
 
 def database_path() -> Path:
-    """SQLite file from ``NDIS_DB_PATH``, defaulting to ``data/ndis.db``."""
+    """SQLite file from ``NDIS_DB_PATH``, defaulting to ``data/ndis.db``. Unused for the
+    engine while ``NDIS_DATABASE_URL`` is set, but it still keys the repository caches
+    and defaults the register CSV's location."""
     return Path(os.environ.get(DB_PATH_ENV) or DEFAULT_DB_PATH)
 
 
@@ -120,8 +127,21 @@ def web_dist_dir() -> Path:
 
 @lru_cache(maxsize=8)
 def engine_for(path: Path) -> Engine:
-    """One engine per database file for the life of the process, shared by all repositories."""
+    """One engine per database for the life of the process, shared by all repositories.
+    ``NDIS_DATABASE_URL`` overrides the SQLite file: every path then resolves to the
+    one cached URL engine, so all repositories land on the configured Postgres
+    database. The path still keys the caches (and names the register CSV's default
+    location), so tests and the app agree on identity."""
+    url = database_url()
+    if url:
+        return engine_for_url(url)
     return create_sqlite_engine(path)
+
+
+@lru_cache(maxsize=8)
+def engine_for_url(url: str) -> Engine:
+    """One engine per configured database URL (psycopg 3 for Postgres schemes)."""
+    return create_database_engine(url)
 
 
 @lru_cache(maxsize=8)

@@ -122,7 +122,9 @@ set -a; source ~/.config/ndis/.env; set +a
 
 Optional: `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` enable tracing; `RULE_*`,
 `NDIS_DB_PATH`, `WEB_DIST_DIR`, `EXTRACTION_DIR`, `PAGES_DIR` override defaults (see
-`src/ndis/config.py` and `src/ndis/api/dependencies.py`).
+`src/ndis/config.py` and `src/ndis/api/dependencies.py`). `NDIS_DATABASE_URL` (empty
+default) moves the served database from the SQLite file to a `postgresql://` URL
+(psycopg 3, ticket 36).
 
 **Public data** (downloads land in git-ignored `data/public/`, databases in `data/`).
 Measured 2026-11-10 on a fresh clone: register fetch ≈ 4 min, register load ≈ 12 s,

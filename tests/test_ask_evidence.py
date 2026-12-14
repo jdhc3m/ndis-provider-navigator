@@ -9,7 +9,7 @@ from sqlalchemy import Engine
 
 from ndis.adapters.ask_evidence import ExtractionEvidenceSource
 from ndis.adapters.extraction_store import CachedExtractionStore
-from ndis.adapters.sqlite_repository import FilePageStore, create_sqlite_engine
+from ndis.adapters.sqlite_repository import FilePageStore
 from ndis.domain.answer import ClaimedService
 from ndis.domain.extraction import (
     PageAttributes,
@@ -29,8 +29,7 @@ QUOTE = "speech pathology and occupational therapy for NDIS participants"
 
 
 @pytest.fixture
-def source(tmp_path: Path) -> ExtractionEvidenceSource:
-    engine: Engine = create_sqlite_engine(tmp_path / "ndis.db")
+def source(engine: Engine, tmp_path: Path) -> ExtractionEvidenceSource:
     CachedExtractionStore(engine, tmp_path / "extraction")
     return ExtractionEvidenceSource(engine, tmp_path / "extraction", tmp_path / "pages")
 

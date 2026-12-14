@@ -12,7 +12,6 @@ from ndis.adapters.sqlite_repository import (
     SqlAlchemyProviderLinkRepository,
     SqlAlchemyProviderRepository,
     SqlAlchemySupportItemRepository,
-    create_sqlite_engine,
 )
 from ndis.api import app as api_app
 from ndis.api.app import (
@@ -73,10 +72,10 @@ def _place(place_id: str, title: str, latitude: float, longitude: float) -> Maps
 
 
 @pytest.fixture
-def seeded_links(db_path: Path) -> SqlAlchemyProviderLinkRepository:
+def seeded_links(engine) -> SqlAlchemyProviderLinkRepository:
     """Alpha has two registered Maps rows (West End and a Cairns branch); Beta's row is
     ambiguous, so Beta falls back to its head-office postcode centroid."""
-    repository = SqlAlchemyProviderLinkRepository(create_sqlite_engine(db_path))
+    repository = SqlAlchemyProviderLinkRepository(engine)
     repository.replace_all(
         [
             ProviderLink(
@@ -105,10 +104,8 @@ def client(
     seeded_support_items: SqlAlchemySupportItemRepository,
     seeded_centroids: SqlAlchemyPostcodeCentroids,
     seeded_links: SqlAlchemyProviderLinkRepository,
-    db_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    database_env,
 ) -> Iterator[TestClient]:
-    monkeypatch.setenv(DB_PATH_ENV, str(db_path))
     with TestClient(create_app()) as client:
         yield client
 
@@ -121,9 +118,8 @@ def test_database_path_comes_from_env(monkeypatch: pytest.MonkeyPatch, tmp_path:
 
 
 def test_dependencies_build_the_use_cases(
-    monkeypatch: pytest.MonkeyPatch, db_path: Path, seeded_repository: SqlAlchemyProviderRepository
+    database_env, db_path: Path, seeded_repository: SqlAlchemyProviderRepository
 ) -> None:
-    monkeypatch.setenv(DB_PATH_ENV, str(db_path))
     repository = provider_repository()
     assert repository is provider_repository_for(db_path.resolve())
     centroids = postcode_centroids()
@@ -262,11 +258,12 @@ def test_list_providers_rejects_bad_parameters(client: TestClient, params: dict[
 
 
 def test_list_providers_locality_same_total_as_the_postcode(
-    client: TestClient, db_path: Path
+    client: TestClient,
+    engine,
 ) -> None:
     """The gazetteer is loaded into the same database and /providers resolves the suburb
     to the postcode: same total, disclosed in the response."""
-    repository = SqlAlchemyPostcodeCentroids(create_sqlite_engine(db_path))
+    repository = SqlAlchemyPostcodeCentroids(engine)
     repository.replace_all_localities(
         [Locality("SOUTH BANK", "QLD", "4101"), Locality("SOUTHBANK", "VIC", "3006")]
     )
@@ -285,9 +282,10 @@ def test_list_providers_locality_same_total_as_the_postcode(
 
 
 def test_list_providers_ambiguous_locality_is_a_422_with_candidates(
-    client: TestClient, db_path: Path
+    client: TestClient,
+    engine,
 ) -> None:
-    repository = SqlAlchemyPostcodeCentroids(create_sqlite_engine(db_path))
+    repository = SqlAlchemyPostcodeCentroids(engine)
     repository.replace_all_localities(
         [
             Locality("WEST END", "QLD", "4101"),
@@ -307,8 +305,8 @@ def test_list_providers_ambiguous_locality_is_a_422_with_candidates(
     assert "postcode" in detail["message"]
 
 
-def test_list_providers_unknown_locality_is_a_422(client: TestClient, db_path: Path) -> None:
-    repository = SqlAlchemyPostcodeCentroids(create_sqlite_engine(db_path))
+def test_list_providers_unknown_locality_is_a_422(client: TestClient, engine) -> None:
+    repository = SqlAlchemyPostcodeCentroids(engine)
     repository.replace_all_localities([Locality("SOUTH BANK", "QLD", "4101")])
     response = client.get("/providers", params={"locality": "Gotham City"})
     assert response.status_code == 422
@@ -318,9 +316,10 @@ def test_list_providers_unknown_locality_is_a_422(client: TestClient, db_path: P
 
 
 def test_list_providers_locality_state_narrows_the_candidates(
-    client: TestClient, db_path: Path
+    client: TestClient,
+    engine,
 ) -> None:
-    repository = SqlAlchemyPostcodeCentroids(create_sqlite_engine(db_path))
+    repository = SqlAlchemyPostcodeCentroids(engine)
     repository.replace_all_localities(
         [
             Locality("WEST END", "QLD", "4101"),
@@ -336,9 +335,10 @@ def test_list_providers_locality_state_narrows_the_candidates(
 
 
 def test_list_providers_locality_contradicting_the_postcode_is_a_422(
-    client: TestClient, db_path: Path
+    client: TestClient,
+    engine,
 ) -> None:
-    repository = SqlAlchemyPostcodeCentroids(create_sqlite_engine(db_path))
+    repository = SqlAlchemyPostcodeCentroids(engine)
     repository.replace_all_localities(
         [Locality("SOUTH BANK", "QLD", "4101"), Locality("SOUTHBANK", "VIC", "3006")]
     )

@@ -16,7 +16,6 @@ from ndis.adapters.sqlite_repository import (
     FilePageStore,
     ProviderAttributeRow,
     ServiceClaimRow,
-    create_sqlite_engine,
 )
 from ndis.adapters.stored_pages import FilePageTextSource
 from ndis.domain.extraction import (
@@ -54,8 +53,8 @@ def make_profile(provider_key: str, when: datetime) -> ProviderExtraction:
     )
 
 
-def test_store_round_trips_the_profile(db_path, tmp_path: Path) -> None:
-    store = CachedExtractionStore(create_sqlite_engine(db_path), tmp_path / "extraction")
+def test_store_round_trips_the_profile(engine, tmp_path: Path) -> None:
+    store = CachedExtractionStore(engine, tmp_path / "extraction")
     profile = make_profile("10000000001", datetime.now(UTC))
     store.save(profile)
     assert store.cached_provider_keys() == {"10000000001"}
@@ -63,10 +62,10 @@ def test_store_round_trips_the_profile(db_path, tmp_path: Path) -> None:
     assert loaded == profile
 
 
-def test_store_projection_has_no_quotes(db_path, tmp_path: Path) -> None:
-    store = CachedExtractionStore(create_sqlite_engine(db_path), tmp_path / "extraction")
+def test_store_projection_has_no_quotes(engine, tmp_path: Path) -> None:
+    store = CachedExtractionStore(engine, tmp_path / "extraction")
     store.save(make_profile("10000000001", datetime.now(UTC)))
-    with Session(create_sqlite_engine(db_path)) as session:
+    with Session(engine) as session:
         rows = session.scalars(select(ServiceClaimRow)).all()
         assert sorted((r.service, round(r.confidence, 1)) for r in rows) == [
             ("physiotherapy", 0.9),
@@ -80,16 +79,16 @@ def test_store_projection_has_no_quotes(db_path, tmp_path: Path) -> None:
         assert json.loads(attribute.age_groups) == ["adults"]
 
 
-def test_store_save_is_idempotent_per_provider(db_path, tmp_path: Path) -> None:
-    store = CachedExtractionStore(create_sqlite_engine(db_path), tmp_path / "extraction")
+def test_store_save_is_idempotent_per_provider(engine, tmp_path: Path) -> None:
+    store = CachedExtractionStore(engine, tmp_path / "extraction")
     when = datetime.now(UTC)
     store.save(make_profile("10000000001", when))
     store.save(make_profile("10000000001", when))
-    with Session(create_sqlite_engine(db_path)) as session:
+    with Session(engine) as session:
         assert len(session.execute(select(ServiceClaimRow)).all()) == 2
 
 
-def test_store_projection_folds_same_page_duplicates(db_path, tmp_path: Path) -> None:
+def test_store_projection_folds_same_page_duplicates(engine, tmp_path: Path) -> None:
     """Two claims for one service on one page collapse to the most confident row."""
     when = datetime.now(UTC)
     profile = ProviderExtraction(
@@ -109,26 +108,25 @@ def test_store_projection_folds_same_page_duplicates(db_path, tmp_path: Path) ->
         input_tokens=100,
         output_tokens=20,
     )
-    store = CachedExtractionStore(create_sqlite_engine(db_path), tmp_path / "extraction")
+    store = CachedExtractionStore(engine, tmp_path / "extraction")
     store.save(profile)
     assert len(store.load("10000000002").claims) == 2  # the cache keeps every claim
-    with Session(create_sqlite_engine(db_path)) as session:
+    with Session(engine) as session:
         rows = session.scalars(select(ServiceClaimRow)).all()
         assert [(r.url, r.service, round(r.confidence, 1)) for r in rows] == [
             ("https://a.example.com/", "transport", 0.9)
         ]
 
 
-def test_store_rejects_corrupt_cache(tmp_path: Path, db_path) -> None:
-    store = CachedExtractionStore(create_sqlite_engine(db_path), tmp_path / "extraction")
+def test_store_rejects_corrupt_cache(tmp_path: Path, engine) -> None:
+    store = CachedExtractionStore(engine, tmp_path / "extraction")
     (tmp_path / "extraction" / "broken.json").write_text("{nope", encoding="utf-8")
     with pytest.raises(ExtractionCacheError):
         store.load("broken")
 
 
-def test_pages_source_reads_ok_text_only(db_path, tmp_path: Path) -> None:
+def test_pages_source_reads_ok_text_only(engine, tmp_path: Path) -> None:
     pages_dir = tmp_path / "pages"
-    engine = create_sqlite_engine(db_path)
     text = "Alpha provides physiotherapy for NDIS participants."
     store = FilePageStore(engine, pages_dir)
     store.save(
@@ -162,8 +160,7 @@ def test_pages_source_reads_ok_text_only(db_path, tmp_path: Path) -> None:
     assert pages[0].title == "Alpha"
 
 
-def test_pages_source_survives_a_missing_text_file(db_path, tmp_path: Path) -> None:
-    engine = create_sqlite_engine(db_path)
+def test_pages_source_survives_a_missing_text_file(engine, tmp_path: Path) -> None:
     FilePageStore(engine, tmp_path / "pages").save(
         PageMeta(
             url="https://a.example.com/",

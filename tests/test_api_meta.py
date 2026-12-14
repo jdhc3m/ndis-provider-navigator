@@ -186,7 +186,7 @@ def test_root_is_404_without_a_built_front_end(clean_env: Path) -> None:
 
 
 def test_built_front_end_is_served_after_the_api_routes(
-    clean_env: Path, seeded_repository: SqlAlchemyProviderRepository
+    clean_env: Path, database_env, seeded_repository: SqlAlchemyProviderRepository
 ) -> None:
     dist = clean_env / "dist"
     dist.mkdir()

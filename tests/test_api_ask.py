@@ -7,10 +7,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from ndis.adapters.sqlite_repository import (
-    SqlAlchemyProviderRepository,
-    create_sqlite_engine,
-)
+from ndis.adapters.sqlite_repository import SqlAlchemyProviderRepository
 from ndis.api import dependencies
 from ndis.api.app import ask, create_app
 from ndis.api.dependencies import (
@@ -219,13 +216,13 @@ def test_ask_route_is_registered_by_name() -> None:
     assert ask.__name__ in names
 
 
-def test_ask_dependency_wiring(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_ask_dependency_wiring(
+    database_env, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     """The real dependency builds the Ask use case over the repositories, the evidence
     source and the refusing stand-in when no rule index exists; the LLM client is faked."""
-    engine = create_sqlite_engine(tmp_path / "ndis.db")
-    repository = SqlAlchemyProviderRepository(engine)
+    repository = SqlAlchemyProviderRepository(database_env)
     repository.replace_all(SEED_PROVIDERS, [])
-    monkeypatch.setenv(dependencies.DB_PATH_ENV, str(tmp_path / "ndis.db"))
     monkeypatch.setenv(EXTRACTION_DIR_ENV, str(tmp_path / "extraction"))
     monkeypatch.setenv(PAGES_DIR_ENV, str(tmp_path / "pages"))
     monkeypatch.setenv(RULE_INDEX_PATH_ENV, str(tmp_path / "absent-index.db"))
@@ -359,12 +356,10 @@ def test_step_schema_converts_the_application_value() -> None:
 
 
 def test_ask_use_case_prices_tokens_for_the_configured_model(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    database_env, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The composition root looks the token prices up in config for the model the
     environment names; a model the price table lacks stays unpriced."""
-    create_sqlite_engine(tmp_path / "ndis.db")
-    monkeypatch.setenv(dependencies.DB_PATH_ENV, str(tmp_path / "ndis.db"))
     monkeypatch.setenv(EXTRACTION_DIR_ENV, str(tmp_path / "extraction"))
     monkeypatch.setenv(PAGES_DIR_ENV, str(tmp_path / "pages"))
     monkeypatch.setenv(RULE_INDEX_PATH_ENV, str(tmp_path / "absent-index.db"))

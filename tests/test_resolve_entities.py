@@ -26,7 +26,7 @@ def run(tmp_path: Path, maps: Path, db: Path) -> tuple[int, Path, Path]:
 def test_script_writes_links_sample_and_report(
     tmp_path: Path,
     maps_export: Path,
-    seeded_repository: SqlAlchemyProviderRepository,
+    seeded_sqlite_repository: SqlAlchemyProviderRepository,
     db_path: Path,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -55,7 +55,7 @@ def test_script_writes_links_sample_and_report(
 def test_rerun_keeps_filled_verdicts(
     tmp_path: Path,
     maps_export: Path,
-    seeded_repository: SqlAlchemyProviderRepository,
+    seeded_sqlite_repository: SqlAlchemyProviderRepository,
     db_path: Path,
 ) -> None:
     _, sample, _ = run(tmp_path, maps_export, db_path)

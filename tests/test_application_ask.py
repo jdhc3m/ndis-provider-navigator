@@ -6,7 +6,6 @@ import json
 from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 
 import pytest
 
@@ -14,7 +13,6 @@ from ndis.adapters.sqlite_repository import (
     SqlAlchemyPostcodeCentroids,
     SqlAlchemyProviderRepository,
     SqlAlchemySupportItemRepository,
-    create_sqlite_engine,
 )
 from ndis.application.ask import (
     ASK_PROVIDER_LIMIT,
@@ -179,8 +177,7 @@ def make_ask(
 
 
 @pytest.fixture
-def repos(tmp_path: Path) -> tuple[SqlAlchemyProviderRepository, SqlAlchemySupportItemRepository]:
-    engine = create_sqlite_engine(tmp_path / "ndis.db")
+def repos(engine) -> tuple[SqlAlchemyProviderRepository, SqlAlchemySupportItemRepository]:
     providers = SqlAlchemyProviderRepository(engine)
     providers.replace_all(SEED_PROVIDERS, [])
     catalogue = SqlAlchemySupportItemRepository(engine)

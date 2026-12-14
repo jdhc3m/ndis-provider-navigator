@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 from ndis.adapters.postcodes_csv import load_postcodes
-from ndis.adapters.sqlite_repository import SqlAlchemyPostcodeCentroids, create_sqlite_engine
+from ndis.adapters.sqlite_repository import SqlAlchemyPostcodeCentroids
 from ndis.application.providers import LocalityResolver
 from ndis.domain.geo import COLUMN_POSTCODE, NON_GEOGRAPHIC_POSTCODES
 from ndis.domain.locality import (
@@ -241,10 +241,10 @@ def test_parse_locality_row_rejects_non_place_rows() -> None:
 
 
 def test_the_loaded_store_resolves_through_the_port(
-    localities_csv: Path, db_path: Path, csv_rows: list[dict[str, str]]
+    localities_csv: Path, engine, csv_rows: list[dict[str, str]]
 ) -> None:
-    """The full path: fixture CSV -> loader -> SQLite gazetteer -> resolver port."""
-    repository = SqlAlchemyPostcodeCentroids(create_sqlite_engine(db_path))
+    """The full path: fixture CSV -> loader -> gazetteer (either backend) -> resolver port."""
+    repository = SqlAlchemyPostcodeCentroids(engine)
     load_postcodes(localities_csv, repository)
     resolver = LocalityResolver(repository)
     west_end = resolver("West End")

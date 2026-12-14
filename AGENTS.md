@@ -8,7 +8,9 @@ Before you finish any change run: `uv run ruff check . && uv run ruff format --c
 
 Never commit anything under `data/private/`. Never put model/vendor names outside `config.py` and env (the front end reads them from `GET /meta`). UI design decisions follow `web/design-system/MASTER.md`, generated with the `ui-ux-pro-max` skill. Never make an LLM output trusted without a deterministic check in `domain`.
 
-Tests: pytest, fixtures in `tests/conftest.py`, LLM calls mocked via the `LLMClient` port; integration tests use a temp SQLite file. Evals live in `evals/` and are marked `@pytest.mark.eval`; the register-backed ones are also `slow` (deselected by the default run).
+Tests: pytest, fixtures in `tests/conftest.py`, LLM calls mocked via the `LLMClient` port; integration tests use a temp database via the backend-selected `engine` fixture. Evals live in `evals/` and are marked `@pytest.mark.eval`; the register-backed ones are also `slow` (deselected by the default run).
+
+Database backends (ticket 36): repositories are dialect-neutral SQLAlchemy; SQLite stays the default. `NDIS_DATABASE_URL` (empty default) serves the app from a `postgresql://` URL with psycopg 3 instead of `NDIS_DB_PATH`. Tests select the backend with `NDIS_TEST_DB_BACKEND=sqlite|postgres` (default sqlite; postgres targets `NDIS_TEST_POSTGRES_URL`, default `postgresql://postgres:postgres@localhost:5432/postgres`, database `ndis_test` created per run). CI runs a required `postgres` job — the full gate chain against a `pgvector/pgvector:pg16` service.
 
 Commits: Conventional Commits. One ticket per branch `ticket/NN-slug`.
 

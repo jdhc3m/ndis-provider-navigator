@@ -15,7 +15,6 @@ from ndis.adapters.sqlite_repository import (
     SqlAlchemyPostcodeCentroids,
     SqlAlchemyProviderRepository,
     SqlAlchemySupportItemRepository,
-    create_sqlite_engine,
 )
 from ndis.application.ask import (
     AskDeps,
@@ -116,8 +115,7 @@ def intent_payload(**overrides: object) -> str:
 
 
 @pytest.fixture
-def repos(tmp_path: Path) -> tuple[SqlAlchemyProviderRepository, SqlAlchemySupportItemRepository]:
-    engine = create_sqlite_engine(tmp_path / "ndis.db")
+def repos(engine) -> tuple[SqlAlchemyProviderRepository, SqlAlchemySupportItemRepository]:
     providers = SqlAlchemyProviderRepository(engine)
     providers.replace_all(SEED_PROVIDERS, [])
     catalogue = SqlAlchemySupportItemRepository(engine)
@@ -265,15 +263,15 @@ def test_the_final_steps_carry_all_three_parallel_sections(
     assert answer.price is not None and answer.rule is not None
 
 
-def test_the_graph_is_thread_safe_over_one_sqlite_file(
+def test_the_graph_is_thread_safe_over_one_database(
     repos: tuple[SqlAlchemyProviderRepository, SqlAlchemySupportItemRepository],
-    tmp_path: Path,
+    engine,
 ) -> None:
-    """Twenty invocations from four threads over one shared graph and one shared SQLite
-    file: the parallel section nodes read through the same engine from different worker
-    threads (the issue #48 class of bug) with no error and identical answers."""
+    """Twenty invocations from four threads over one shared graph and one shared
+    database: the parallel section nodes read through the same engine from different
+    worker threads (the issue #48 class of bug) with no error and identical answers."""
     providers, catalogue = repos
-    centroids = SqlAlchemyPostcodeCentroids(create_sqlite_engine(tmp_path / "centroids.db"))
+    centroids = SqlAlchemyPostcodeCentroids(engine)
     centroids.replace_all(SEED_CENTROIDS)
     payload = intent_payload(
         provider_filters='{"postcode": "4101"}',
