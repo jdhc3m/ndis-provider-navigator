@@ -1,0 +1,1 @@
+{"$schema": "https://opencode.ai/config.json", "agents": {"general": {"description": "Multi-step build worker (subagent)", "mode": "subagent", "model": "openrouter/deepseek/deepseek-v4.1-flash", "steps": 200}, "explore": {"description": "Read-only code search (subagent)", "mode": "subagent", "model": "openrouter/deepseek/deepseek-v4.1-flash", "steps": 60}}}
