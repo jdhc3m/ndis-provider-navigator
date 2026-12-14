@@ -22,11 +22,11 @@ flowchart TD
     subgraph L["src/ndis — enforced inward: domain ← application ← adapters/api"]
         APP["application — use cases over ports:<br/>Ask (intent → deterministic sections → output guard)<br/>AskRule (retrieve → judge → citation check)<br/>ListProviders (filter → rank by distance → page)<br/>GetPriceLimit · SearchSupportItems · extraction use cases"]
         DOM["domain — pure code, no frameworks:<br/>intent schema (total parser) · answer output guard<br/>citation span check · chunking · price_limit()<br/>service-name search (pinned alias table)<br/>haversine + postcode centroids · extraction confidence floor"]
-        ADP["adapters — SQLite repositories · sqlite-vec rule store<br/>OpenAI-compatible LLM client · caches · Langfuse tracing (optional)"]
+        ADP["adapters — SQLite repositories · sqlite-vec / pgvector rule store<br/>OpenAI-compatible LLM client · caches · Langfuse tracing (optional)"]
     end
 
     DB[("data/ndis.db<br/>providers · outlets · support items<br/>provider_links · page_meta · postcode_centroids")]
-    IDX[("data/rule_index.db<br/>sqlite-vec, fixed + heading chunks")]
+    IDX[("rule index: data/rule_index.db (sqlite-vec)<br/>or a Postgres rule_chunks table (pgvector)<br/>fixed + heading chunks")]
     PRIV[("data/private/<br/>embedding, extraction and page caches<br/>never committed")]
 
     Web -->|"POST /ask"| API --> APP
@@ -124,7 +124,10 @@ Optional: `LANGFUSE_PUBLIC_KEY` / `LANGFUSE_SECRET_KEY` enable tracing; `RULE_*`
 `NDIS_DB_PATH`, `WEB_DIST_DIR`, `EXTRACTION_DIR`, `PAGES_DIR` override defaults (see
 `src/ndis/config.py` and `src/ndis/api/dependencies.py`). `NDIS_DATABASE_URL` (empty
 default) moves the served database from the SQLite file to a `postgresql://` URL
-(psycopg 3, ticket 36).
+(psycopg 3, ticket 36). `NDIS_RULE_INDEX_URL` (empty default) moves the pricing-rule
+index from the sqlite-vec file to pgvector in that Postgres database (ticket 37) —
+the query-time embedding cache moves into the same database with it, while the
+build-time cache stays the local SQLite file.
 
 **Public data** (downloads land in git-ignored `data/public/`, databases in `data/`).
 Measured 2026-11-10 on a fresh clone: register fetch ≈ 4 min, register load ≈ 12 s,
@@ -149,6 +152,8 @@ couple of US cents at list prices ([reports/cost.md](reports/cost.md)):
 ```sh
 uv run python scripts/fetch_public_data.py --only pricing_pdf
 uv run python scripts/build_rule_index.py                     # ~460 chunks over both strategies
+# into Postgres instead (the served NDIS_RULE_INDEX_URL):
+# uv run python scripts/build_rule_index.py --index-url postgresql://...
 ```
 
 **Private data (optional, local-only).** These steps fill in what the public sources

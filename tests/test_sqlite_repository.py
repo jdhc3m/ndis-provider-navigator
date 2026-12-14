@@ -43,7 +43,10 @@ def abns(repository: SqlAlchemyProviderRepository, query: ProviderQuery) -> list
 
 def test_tables_and_indexes_exist(seeded_repository: SqlAlchemyProviderRepository) -> None:
     inspector = inspect(seeded_repository._engine)
-    assert set(inspector.get_table_names()) == {
+    # The ticket-37 pgvector rule index and its embedding cache live in this same
+    # database when the suite runs on the postgres backend (dropped/created by their
+    # own tests, outside the repository metadata), so they are subtracted here.
+    assert set(inspector.get_table_names()) - {"rule_chunks", "rule_meta", "embedding_cache"} == {
         "providers",
         "outlets",
         "provider_registration_groups",

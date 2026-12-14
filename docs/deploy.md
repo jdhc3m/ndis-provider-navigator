@@ -36,11 +36,13 @@ Runtime file layout on the volume mirrors the repo layout:
 
 ```
 /data/ndis.db                      (register + catalogue + postcodes + extraction claims)
-/data/rule_index.db                (sqlite-vec pricing-rule chunks)
+/data/rule_index.db                (sqlite-vec pricing-rule chunks; pgvector in Postgres
+                                    replaces this when NDIS_RULE_INDEX_URL is set)
 /data/public/register.csv          (register snapshot date source)
 /data/private/pages/               (page text; verbatim quote re-verification reads it live)
 /data/private/extraction/          (per-provider extraction cache)
-/data/private/embedding_cache.db   (content-hash-keyed embedding cache)
+/data/private/embedding_cache.db   (content-hash-keyed embedding cache — build time; the
+                                    query-time cache lives in Postgres with the pgvector index)
 /data/private/maps_brisbane.db     (geo ranking, read-only)
 ```
 

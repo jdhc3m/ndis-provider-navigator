@@ -5,13 +5,19 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import SQLAlchemyError
 
+from ndis.adapters.embedding_cache import EmbeddingCache
+from ndis.adapters.pgvector_embedding_cache import PgvectorEmbeddingCache
+from ndis.adapters.pgvector_rule_store import PgvectorRuleStore
 from ndis.api import dependencies
 from ndis.api.app import ask_rule, create_app
 from ndis.api.dependencies import (
     EMBEDDING_CACHE_ENV,
     RULE_INDEX_PATH_ENV,
+    RULE_INDEX_URL_ENV,
     embedding_cache_for,
     question_embedding_client,
     question_llm_client,
@@ -186,3 +192,87 @@ class StubCompleter:  # pragma: no cover - not called in the wiring test
 
     def complete(self, request: object) -> object:
         raise AssertionError("not called in the wiring test")
+
+
+# --- The pgvector branch of the rule-index wiring (ticket 37) --------------------------------
+
+
+DEAD_URL = "postgresql://postgres:postgres@localhost:1/ndis_test"
+
+
+def test_rule_store_maybe_degrades_when_the_postgres_index_is_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The /ask path must keep answering (rule section refused) when the configured
+    Postgres is down, exactly as it does when the sqlite-vec file is missing."""
+    monkeypatch.setenv(RULE_INDEX_URL_ENV, DEAD_URL)
+    assert dependencies.rule_index_on_postgres() == DEAD_URL
+    assert dependencies.rule_store_maybe() is None
+
+
+def test_rule_store_raises_when_the_postgres_index_is_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(RULE_INDEX_URL_ENV, DEAD_URL)
+    with pytest.raises(SQLAlchemyError):
+        dependencies.rule_store()
+
+
+def test_rule_store_reports_503_while_the_postgres_index_is_empty(
+    monkeypatch: pytest.MonkeyPatch, pg_rule_store: PgvectorRuleStore, postgres_test_url: str
+) -> None:
+    monkeypatch.setenv(RULE_INDEX_URL_ENV, postgres_test_url)
+    assert pg_rule_store.is_empty()
+    with pytest.raises(HTTPException) as raised:
+        dependencies.rule_store()
+    assert raised.value.status_code == 503
+    assert "not built" in raised.value.detail
+
+
+def test_rule_store_serves_the_pgvector_index_when_the_url_is_set(
+    monkeypatch: pytest.MonkeyPatch, pg_rule_store: PgvectorRuleStore, postgres_test_url: str
+) -> None:
+    pg_rule_store.replace_strategy(
+        STRATEGY_FIXED, (PricingChunk(STRATEGY_FIXED, 12, "pg text"),), ((1.0, 0.0),)
+    )
+    monkeypatch.setenv(RULE_INDEX_URL_ENV, postgres_test_url)
+    store = dependencies.rule_store()
+    assert isinstance(store, PgvectorRuleStore)
+    # One shared store per URL, like the per-path engines of the served database.
+    assert store is dependencies.pgvector_rule_store_for(postgres_test_url)
+    hits = store.search(STRATEGY_FIXED, (1.0, 0.0), 1)
+    assert [hit.chunk.text for hit in hits] == ["pg text"]
+
+
+def test_ask_rule_use_case_wires_the_pgvector_store(
+    monkeypatch: pytest.MonkeyPatch,
+    pg_rule_store: PgvectorRuleStore,
+    postgres_test_url: str,
+    tmp_path: Path,
+) -> None:
+    """The use case built over the pgvector store is the same ``AskRule`` pipeline."""
+    pg_rule_store.replace_strategy(
+        STRATEGY_FIXED, (PricingChunk(STRATEGY_FIXED, 1, "text"),), ((1.0, 0.0),)
+    )
+    monkeypatch.setenv(RULE_INDEX_URL_ENV, postgres_test_url)
+    monkeypatch.setenv(EMBEDDING_CACHE_ENV, str(tmp_path / "unused.db"))
+    monkeypatch.setattr(dependencies, question_embedding_client.__name__, lambda: StubEmbedder())
+    monkeypatch.setattr(dependencies, question_llm_client.__name__, lambda: StubCompleter())
+    use_case = dependencies.ask_rule_use_case(dependencies.rule_store())
+    assert isinstance(use_case, AskRule)
+    assert use_case._store is dependencies.rule_store()
+
+
+def test_rule_embedding_cache_follows_the_rule_index_backend(
+    monkeypatch: pytest.MonkeyPatch,
+    pg_rule_store: PgvectorRuleStore,
+    postgres_test_url: str,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv(RULE_INDEX_URL_ENV, postgres_test_url)
+    served = dependencies.rule_embedding_cache()
+    assert isinstance(served, PgvectorEmbeddingCache)
+    assert served is dependencies.pgvector_embedding_cache_for(postgres_test_url)
+    monkeypatch.delenv(RULE_INDEX_URL_ENV)
+    monkeypatch.setenv(EMBEDDING_CACHE_ENV, str(tmp_path / "cache.db"))
+    assert isinstance(dependencies.rule_embedding_cache(), EmbeddingCache)
