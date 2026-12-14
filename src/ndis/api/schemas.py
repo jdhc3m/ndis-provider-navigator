@@ -5,18 +5,26 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from ndis.application.ask import CombinedAnswer, ServicePrices, Step
 from ndis.application.catalogue import PriceLimitResult, ServiceSearchResult
 from ndis.application.pricing import RuleAnswer
 from ndis.application.providers import RankedProvider
+from ndis.application.research import ResearchResult
 from ndis.domain.answer import PriceEntry, ServiceMention
 from ndis.domain.catalogue import CATALOGUE_TITLE
 from ndis.domain.entities import Provider, SupportItem
 from ndis.domain.geo import Distance
 from ndis.domain.intent import Intent
 from ndis.domain.locality import LocalityResolution
+from ndis.domain.research import (
+    Dossier,
+    Finding,
+    ResearchCandidate,
+    ServicePriceGroup,
+)
+from ndis.domain.taxonomy import entry_of
 
 
 class AddressOut(BaseModel):
@@ -652,3 +660,132 @@ ChatStreamEvent = Annotated[
 ]
 """Every event a streamed turn may send, discriminated by ``type`` — the shape the
 generated ``web/src/api/schema.d.ts`` exposes to the page."""
+
+
+# --- Provider research (ticket 21) -----------------------------------------------------------
+
+
+class ResearchIn(BaseModel):
+    """A research request: an ABN or a provider name, and whether to bypass a fresh cache."""
+
+    abn: str | None = None
+    name: str | None = None
+    refresh: bool = False
+
+    @model_validator(mode="after")
+    def _exactly_one_identifier(self) -> "ResearchIn":
+        abn = self.abn.strip() if self.abn else ""
+        name = self.name.strip() if self.name else ""
+        if bool(abn) == bool(name):
+            raise ValueError("provide exactly one of abn or name")
+        if abn and not (abn.isdigit() and len(abn) == 11):
+            raise ValueError("abn must be 11 digits")
+        return self
+
+
+class ResearchCandidateOut(BaseModel):
+    """One register provider an ambiguous name matched."""
+
+    abn: str
+    business_name: str
+
+    @classmethod
+    def from_candidate(cls, candidate: ResearchCandidate) -> "ResearchCandidateOut":
+        return cls(abn=candidate.abn, business_name=candidate.business_name)
+
+
+class FindingOut(BaseModel):
+    """One recorded finding: its source, kind and value, with the verbatim quote and URL a
+    website finding carries and the day it was observed."""
+
+    source: str
+    kind: str
+    value: str
+    quote: str | None
+    url: str | None
+    observed_at: date
+
+    @classmethod
+    def from_finding(cls, finding: Finding) -> "FindingOut":
+        return cls(
+            source=finding.source.value,
+            kind=finding.kind,
+            value=finding.value,
+            quote=finding.quote,
+            url=finding.url,
+            observed_at=finding.observed_at,
+        )
+
+
+class ServicePriceGroupOut(BaseModel):
+    """The catalogue items one website-described service matched, with its total."""
+
+    service: str
+    label: str
+    phrase: str
+    total: int
+    items: list[SupportItemSummaryOut]
+
+    @classmethod
+    def from_group(cls, group: ServicePriceGroup) -> "ServicePriceGroupOut":
+        return cls(
+            service=group.service.value,
+            label=entry_of(group.service).label,
+            phrase=group.phrase,
+            total=group.total,
+            items=[SupportItemSummaryOut.from_item(item) for item in group.items],
+        )
+
+
+class DossierOut(BaseModel):
+    """The composed research dossier: the register facts, the findings, the neutral flags,
+    the website-described services and their catalogue price context."""
+
+    abn: str
+    business_name: str
+    registration_status: str
+    registration_expires_on: date
+    findings: list[FindingOut]
+    flags: list[str]
+    services: list[str]
+    prices: list[ServicePriceGroupOut]
+    caveat: str | None
+    limits_hit: str | None
+    observed_at: date
+
+    @classmethod
+    def from_dossier(cls, dossier: Dossier) -> "DossierOut":
+        return cls(
+            abn=dossier.abn,
+            business_name=dossier.business_name,
+            registration_status=dossier.registration_status,
+            registration_expires_on=dossier.registration_expires_on,
+            findings=[FindingOut.from_finding(finding) for finding in dossier.findings],
+            flags=list(dossier.flags),
+            services=[service.value for service in dossier.services],
+            prices=[ServicePriceGroupOut.from_group(group) for group in dossier.prices],
+            caveat=dossier.caveat,
+            limits_hit=dossier.limits_hit,
+            observed_at=dossier.observed_at,
+        )
+
+
+class ResearchOut(BaseModel):
+    """The result of one research request: a dossier, an ambiguous shortlist with no
+    dossier, or a not-on-register answer."""
+
+    query: str
+    status: Literal["researched", "ambiguous", "not_on_register"]
+    dossier: DossierOut | None = None
+    candidates: list[ResearchCandidateOut] = []
+
+    @classmethod
+    def from_result(cls, result: ResearchResult) -> "ResearchOut":
+        return cls(
+            query=result.query,
+            status=result.status,  # type: ignore[arg-type]
+            dossier=None if result.dossier is None else DossierOut.from_dossier(result.dossier),
+            candidates=[
+                ResearchCandidateOut.from_candidate(candidate) for candidate in result.candidates
+            ],
+        )

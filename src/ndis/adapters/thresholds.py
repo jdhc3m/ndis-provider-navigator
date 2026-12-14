@@ -17,6 +17,7 @@ FLOORS = (
     "service_resolution_accuracy",
     "followup_accuracy",
     "followup_refusal_recall",
+    "research_service_recall",
 )
 
 
@@ -26,7 +27,7 @@ class ThresholdFormatError(ValueError):
 
 @dataclass(frozen=True)
 class Thresholds:
-    """The seven eval-gate floors, each a fraction of the metric's denominator."""
+    """The eight eval-gate floors, each a fraction of the metric's denominator."""
 
     filter_accuracy: float
     rule_hit_at_3: float
@@ -35,6 +36,7 @@ class Thresholds:
     service_resolution_accuracy: float
     followup_accuracy: float
     followup_refusal_recall: float
+    research_service_recall: float
 
 
 def read_thresholds(path) -> Thresholds:  # type: ignore[no-untyped-def]

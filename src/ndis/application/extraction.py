@@ -177,6 +177,47 @@ Page text (verbatim, may be truncated):
 PAGE>>>"""
 
 
+class PageExtractionFailed(RuntimeError):
+    """The model answer for one page was unusable: not JSON, or not a JSON object."""
+
+
+@dataclass(frozen=True)
+class PageExtraction:
+    """One page's extraction: the accepted claims (quotes gated against the page text), the
+    merged attributes, the model's rejected-reason list and the tokens the call cost."""
+
+    page: StoredPage
+    claims: tuple[PageClaim, ...]
+    attributes: PageAttributes
+    rejected: tuple[str, ...]
+    input_tokens: int
+    output_tokens: int
+
+
+def extract_page_claims(
+    client: LlmClient, page: StoredPage, *, max_page_chars: int = MAX_PAGE_CHARS
+) -> PageExtraction:
+    """Extract one page's service claims through the same prompt and evidence gate the
+    batch use case uses: the model proposes, the deterministic ``claim_rejections`` gate
+    keeps only quotes the page text supports. Raises ``LlmError``/``BudgetExhausted`` from
+    the client and ``PageExtractionFailed`` on an unusable answer, so a caller can decide
+    how to degrade."""
+    excerpt = page_excerpt(page.text, max_page_chars)
+    result = client.complete(LlmRequest(EXTRACTION_SYSTEM_PROMPT, page_prompt(excerpt)))
+    parsed = parse_extraction(result.text)
+    if "not_json" in parsed.rejected or "not_object" in parsed.rejected:
+        raise PageExtractionFailed("not_json")
+    accepted, _ = claim_rejections(excerpt, parsed)
+    return PageExtraction(
+        page=page,
+        claims=tuple(PageClaim(page.url, claim) for claim in accepted),
+        attributes=parsed.attributes,
+        rejected=parsed.rejected,
+        input_tokens=result.input_tokens,
+        output_tokens=result.output_tokens,
+    )
+
+
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 

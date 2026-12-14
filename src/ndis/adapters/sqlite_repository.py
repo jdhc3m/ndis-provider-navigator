@@ -531,6 +531,38 @@ class SqlAlchemyProviderSiteSource:
             )
 
 
+class SqlAlchemyOutletReader:
+    """``OutletReader``: every outlet of the given ABNs, keyed by ABN."""
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+        Base.metadata.create_all(engine)
+
+    def outlets_for(self, abns: Sequence[str]) -> Mapping[str, tuple[Outlet, ...]]:
+        wanted = sorted(set(abns))
+        if not wanted:
+            return {}
+        found: dict[str, list[Outlet]] = {abn: [] for abn in wanted}
+        with Session(self._engine) as session:
+            rows = session.scalars(
+                select(OutletRow)
+                .where(OutletRow.provider_abn.in_(wanted))
+                .order_by(OutletRow.provider_abn, OutletRow.id)
+            )
+            for row in rows:
+                found[row.provider_abn].append(
+                    Outlet(
+                        provider_abn=row.provider_abn,
+                        name=row.name,
+                        address_raw=row.address_raw,
+                        address=AddressParts(row.suburb, row.state, row.postcode),
+                        phone=row.phone,
+                        brisbane_area=row.brisbane_area,
+                    )
+                )
+        return {abn: tuple(items) for abn, items in found.items()}
+
+
 def _page_meta_values(meta: PageMeta) -> dict[str, object]:
     return {
         "provider_key": meta.provider_key,

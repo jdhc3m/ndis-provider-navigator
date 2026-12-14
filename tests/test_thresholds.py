@@ -13,6 +13,7 @@ refusal_recall: 1.0
 service_resolution_accuracy: 0.85
 followup_accuracy: 0.85
 followup_refusal_recall: 1.0
+research_service_recall: 0.8
 """
 
 
@@ -22,7 +23,7 @@ def write(tmp_path, text):  # type: ignore[no-untyped-def]
     return path
 
 
-def test_valid_file_parses_to_all_seven_floors(tmp_path) -> None:  # type: ignore[no-untyped-def]
+def test_valid_file_parses_to_all_eight_floors(tmp_path) -> None:  # type: ignore[no-untyped-def]
     thresholds = read_thresholds(write(tmp_path, VALID))
     assert thresholds.filter_accuracy == 0.85
     assert thresholds.rule_hit_at_3 == 0.7
@@ -31,6 +32,7 @@ def test_valid_file_parses_to_all_seven_floors(tmp_path) -> None:  # type: ignor
     assert thresholds.service_resolution_accuracy == 0.85
     assert thresholds.followup_accuracy == 0.85
     assert thresholds.followup_refusal_recall == 1.0
+    assert thresholds.research_service_recall == 0.8
 
 
 @pytest.mark.parametrize(

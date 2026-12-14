@@ -1,0 +1,275 @@
+"""The provider research graph: the shape of ``docs/graphs/research_graph.md``.
+
+``build_research_graph`` closes over the use-case dependencies and wires one thin node per
+stage of ``ndis.application.research``. No business rule lives here: every node calls a
+stage function and returns its result as a state update.
+
+Shape: ``resolve_provider`` routes a not-on-register query and an ambiguous shortlist
+straight to ``END`` (nothing is fetched), a fresh cache hit to ``price_context`` (no fetch,
+no model call), and a research query to ``register_facts`` and ``list_pages`` in parallel.
+``list_pages`` fans out one ``extract_page`` per page through ``Send``; the pages join at
+``assess``, which either stops or sends the run through ``pick_more_pages`` for another
+bounded round. The tail is ``price_context`` → ``cross_check`` → ``save_findings`` →
+``compose_dossier``.
+
+Two concurrency choices are deliberate:
+
+- The fan-out runs with ``max_concurrency=1`` (set on the run config by the caller): the
+  shared ``OpenAICompatibleClient`` keeps pacing and budget state that is not thread-safe,
+  and the polite fetcher paces one request per second per host, so real parallelism would
+  gain nothing but risk. ``Send`` still models the per-page work as separate tasks.
+- The fetch nodes (``list_pages``, ``pick_more_pages``) carry a ``RetryPolicy`` for
+  transient network errors. Each attempt raises ``TransientFetchError`` and the policy
+  retries; on the final attempt the node returns a degraded update (website unavailable)
+  instead of raising, so a persistently unreachable site never fails the whole run. The
+  attempt counter is per graph instance and reset by ``resolve_provider`` / ``assess``,
+  which run once before each fetch, so a run reuses nothing from the last.
+"""
+
+from typing import Any
+
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import RetryPolicy, Send
+
+from ndis.application.research import (
+    FETCH_MAX_ATTEMPTS,
+    ExtractPageStage,
+    ResearchDeps,
+    ResearchState,
+    TransientFetchError,
+    assess_stage,
+    compose_dossier_stage,
+    cross_check_stage,
+    extract_page_stage,
+    list_pages_stage,
+    no_more_pages,
+    pick_more_pages_stage,
+    price_context_stage,
+    register_facts_stage,
+    resolve_stage,
+    save_findings_stage,
+    website_unavailable_pages,
+)
+from ndis.domain.research import (
+    LIMIT_TOKEN_BUDGET,
+    ResearchStatus,
+    website_services,
+)
+
+
+def build_research_graph(
+    deps: ResearchDeps, checkpointer: BaseCheckpointSaver | bool | None = None
+) -> CompiledStateGraph:
+    """The compiled research graph over the given use-case dependencies."""
+    fetch_attempts = {"n": 0}
+
+    def resolve_provider_node(state: ResearchState) -> dict[str, Any]:
+        fetch_attempts["n"] = 0
+        result = resolve_stage(
+            deps, abn=state.get("abn"), name=state.get("name"), refresh=state.get("refresh", False)
+        )
+        return {
+            "status": result.status,
+            "provider": result.provider,
+            "candidates": result.candidates,
+            "cached": result.cached,
+            "findings": list(result.findings),
+            "steps": [result.step],
+        }
+
+    def start_research_node(state: ResearchState) -> dict[str, Any]:
+        del state
+        return {}
+
+    def register_facts_node(state: ResearchState) -> dict[str, Any]:
+        provider = state["provider"]
+        assert provider is not None, "register_facts runs only for a resolved provider"
+        result = register_facts_stage(deps, provider)
+        return {"findings": list(result.findings), "steps": [result.step]}
+
+    def list_pages_node(state: ResearchState) -> dict[str, Any]:
+        provider = state["provider"]
+        assert provider is not None, "list_pages runs only for a resolved provider"
+        try:
+            result = list_pages_stage(deps, provider)
+        except Exception as exc:
+            if not _retry_transient(exc, fetch_attempts):
+                raise
+            result = website_unavailable_pages(deps, provider)
+        return {
+            "pages": result.pages,
+            "html_by_url": result.html_by_url,
+            "website_available": result.website_available,
+            "steps": [result.step],
+        }
+
+    def extract_page_node(state: ResearchState) -> dict[str, Any]:
+        provider = state["provider"]
+        assert provider is not None, "extract_page runs only for a resolved provider"
+        result: ExtractPageStage = extract_page_stage(deps, provider, state["page"])
+        update: dict[str, Any] = {"findings": list(result.findings), "steps": [result.step]}
+        if result.budget_exhausted:
+            update["limits_hit"] = LIMIT_TOKEN_BUDGET
+        return update
+
+    def assess_node(state: ResearchState) -> dict[str, Any]:
+        result = assess_stage(
+            deps,
+            findings=state.get("findings", ()),
+            website_available=state.get("website_available", False),
+            pages_fetched=len(state.get("pages", ())),
+            loop_rounds=state.get("loop_rounds", 0),
+        )
+        # A spent token budget ends the run first; the limit it named is kept.
+        if state.get("limits_hit") == LIMIT_TOKEN_BUDGET:
+            return {"action": "stop", "steps": [result.step]}
+        if result.assessment.fetch_more:
+            fetch_attempts["n"] = 0
+        return {
+            "action": "fetch_more" if result.assessment.fetch_more else "stop",
+            "limits_hit": result.assessment.limit_hit,
+            "steps": [result.step],
+        }
+
+    def pick_more_pages_node(state: ResearchState) -> dict[str, Any]:
+        provider = state["provider"]
+        assert provider is not None, "pick_more_pages runs only for a resolved provider"
+        try:
+            result = pick_more_pages_stage(
+                deps,
+                provider,
+                pages=state.get("pages", ()),
+                html_by_url=state.get("html_by_url", {}),
+            )
+        except Exception as exc:
+            if not _retry_transient(exc, fetch_attempts):
+                raise
+            result = no_more_pages(deps, state.get("pages", ()), state.get("html_by_url", {}))
+        return {
+            "pages": tuple(state.get("pages", ())) + result.pages,
+            "new_pages": result.pages,
+            "html_by_url": result.html_by_url,
+            "loop_rounds": state.get("loop_rounds", 0) + 1,
+            "steps": [result.step],
+        }
+
+    def price_context_node(state: ResearchState) -> dict[str, Any]:
+        provider = state["provider"]
+        assert provider is not None, "price_context runs only for a resolved provider"
+        result = price_context_stage(
+            deps, provider.abn, website_services(state.get("findings", ()))
+        )
+        return {"prices": result.prices, "findings": list(result.findings), "steps": [result.step]}
+
+    def cross_check_node(state: ResearchState) -> dict[str, Any]:
+        provider = state["provider"]
+        assert provider is not None, "cross_check runs only for a resolved provider"
+        result = cross_check_stage(deps, provider, state.get("findings", ()))
+        return {"flags": result.flags, "services": result.services, "steps": [result.step]}
+
+    def save_findings_node(state: ResearchState) -> dict[str, Any]:
+        provider = state["provider"]
+        assert provider is not None, "save_findings runs only for a resolved provider"
+        result = save_findings_stage(deps, provider.abn, state.get("findings", ()))
+        return {"steps": [result.step]}
+
+    def compose_dossier_node(state: ResearchState) -> dict[str, Any]:
+        dossier, step = compose_dossier_stage(deps, state)
+        return {"dossier": dossier, "steps": [step]}
+
+    def route_resolve(state: ResearchState) -> str:
+        status = state.get("status")
+        if status is ResearchStatus.NOT_ON_REGISTER:
+            return "not_on_register"
+        if status is ResearchStatus.AMBIGUOUS:
+            return "ambiguous"
+        return "cached" if state.get("cached") else "research"
+
+    def route_pages(state: ResearchState) -> str | list[Send]:
+        pages = state.get("pages", ())
+        if not pages:
+            return "assess"
+        provider = state["provider"]
+        return [Send("extract_page", {"page": page, "provider": provider}) for page in pages]
+
+    def route_assess(state: ResearchState) -> str:
+        return "fetch_more" if state.get("action") == "fetch_more" else "stop"
+
+    def route_more(state: ResearchState) -> str | list[Send]:
+        new_pages = state.get("new_pages", ())
+        if not new_pages:
+            return "assess"
+        provider = state["provider"]
+        return [Send("extract_page", {"page": page, "provider": provider}) for page in new_pages]
+
+    def route_save(state: ResearchState) -> str:
+        return "cached" if state.get("cached") else "research"
+
+    builder = StateGraph(ResearchState)
+    builder.add_node("resolve_provider", resolve_provider_node)
+    builder.add_node("start_research", start_research_node)
+    builder.add_node("register_facts", register_facts_node)
+    builder.add_node("list_pages", list_pages_node, retry_policy=_fetch_retry())
+    builder.add_node("extract_page", extract_page_node)
+    builder.add_node("assess", assess_node)
+    builder.add_node("pick_more_pages", pick_more_pages_node, retry_policy=_fetch_retry())
+    builder.add_node("price_context", price_context_node)
+    builder.add_node("cross_check", cross_check_node)
+    builder.add_node("save_findings", save_findings_node)
+    builder.add_node("compose_dossier", compose_dossier_node)
+
+    builder.add_edge(START, "resolve_provider")
+    builder.add_conditional_edges(
+        "resolve_provider",
+        route_resolve,
+        {
+            "not_on_register": END,
+            "ambiguous": END,
+            "cached": "price_context",
+            "research": "start_research",
+        },
+    )
+    builder.add_edge("start_research", "register_facts")
+    builder.add_edge("start_research", "list_pages")
+    builder.add_conditional_edges(
+        "list_pages", route_pages, {"extract_page": "extract_page", "assess": "assess"}
+    )
+    builder.add_edge("extract_page", "assess")
+    builder.add_conditional_edges(
+        "assess", route_assess, {"fetch_more": "pick_more_pages", "stop": "price_context"}
+    )
+    builder.add_conditional_edges(
+        "pick_more_pages",
+        route_more,
+        {"extract_page": "extract_page", "assess": "assess"},
+    )
+    builder.add_edge("price_context", "cross_check")
+    builder.add_conditional_edges(
+        "cross_check", route_save, {"cached": "compose_dossier", "research": "save_findings"}
+    )
+    builder.add_edge("save_findings", "compose_dossier")
+    builder.add_edge("compose_dossier", END)
+    return builder.compile(checkpointer=checkpointer)
+
+
+def _fetch_retry() -> RetryPolicy:
+    """The fetch nodes' retry: transient network errors only, up to ``FETCH_MAX_ATTEMPTS``
+    attempts (the last one degrades instead of raising)."""
+    return RetryPolicy(
+        retry_on=TransientFetchError,
+        max_attempts=FETCH_MAX_ATTEMPTS,
+        initial_interval=0.5,
+        backoff_factor=2.0,
+        jitter=False,
+    )
+
+
+def _retry_transient(exc: Exception, fetch_attempts: dict[str, int]) -> bool:
+    """Count a transient failure and answer whether the node may degrade instead of
+    re-raising. The final attempt (the counter reaches the cap) degrades."""
+    if not isinstance(exc, TransientFetchError):
+        return False
+    fetch_attempts["n"] += 1
+    return fetch_attempts["n"] >= FETCH_MAX_ATTEMPTS

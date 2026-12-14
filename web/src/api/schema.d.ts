@@ -241,6 +241,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/research": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Research
+         * @description Research one registered provider by ABN or name: gather the register facts and the
+         *     website evidence, cross-check and price the services, and return a dossier — or a
+         *     shortlist when the name is ambiguous, or a not-on-register answer. A fresh cache hit is
+         *     served without fetching or calling the model; ``refresh`` forces a new run.
+         */
+        post: operations["research_research_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/support-items": {
         parameters: {
             query?: never;
@@ -563,6 +586,41 @@ export interface components {
             source: "exact" | "postcode_centroid";
         };
         /**
+         * DossierOut
+         * @description The composed research dossier: the register facts, the findings, the neutral flags,
+         *     the website-described services and their catalogue price context.
+         */
+        DossierOut: {
+            /** Abn */
+            abn: string;
+            /** Business Name */
+            business_name: string;
+            /** Caveat */
+            caveat: string | null;
+            /** Findings */
+            findings: components["schemas"]["FindingOut"][];
+            /** Flags */
+            flags: string[];
+            /** Limits Hit */
+            limits_hit: string | null;
+            /**
+             * Observed At
+             * Format: date
+             */
+            observed_at: string;
+            /** Prices */
+            prices: components["schemas"]["ServicePriceGroupOut"][];
+            /**
+             * Registration Expires On
+             * Format: date
+             */
+            registration_expires_on: string;
+            /** Registration Status */
+            registration_status: string;
+            /** Services */
+            services: string[];
+        };
+        /**
          * ErrorEvent
          * @description The streamed turn's end when it failed: the machine reason and a readable
          *     message. The page shows the error state and the thread stays usable.
@@ -577,6 +635,28 @@ export interface components {
              * @enum {string}
              */
             type: "error";
+        };
+        /**
+         * FindingOut
+         * @description One recorded finding: its source, kind and value, with the verbatim quote and URL a
+         *     website finding carries and the day it was observed.
+         */
+        FindingOut: {
+            /** Kind */
+            kind: string;
+            /**
+             * Observed At
+             * Format: date
+             */
+            observed_at: string;
+            /** Quote */
+            quote: string | null;
+            /** Source */
+            source: string;
+            /** Url */
+            url: string | null;
+            /** Value */
+            value: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -797,6 +877,51 @@ export interface components {
             total: number;
         };
         /**
+         * ResearchCandidateOut
+         * @description One register provider an ambiguous name matched.
+         */
+        ResearchCandidateOut: {
+            /** Abn */
+            abn: string;
+            /** Business Name */
+            business_name: string;
+        };
+        /**
+         * ResearchIn
+         * @description A research request: an ABN or a provider name, and whether to bypass a fresh cache.
+         */
+        ResearchIn: {
+            /** Abn */
+            abn?: string | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Refresh
+             * @default false
+             */
+            refresh: boolean;
+        };
+        /**
+         * ResearchOut
+         * @description The result of one research request: a dossier, an ambiguous shortlist with no
+         *     dossier, or a not-on-register answer.
+         */
+        ResearchOut: {
+            /**
+             * Candidates
+             * @default []
+             */
+            candidates: components["schemas"]["ResearchCandidateOut"][];
+            dossier?: components["schemas"]["DossierOut"] | null;
+            /** Query */
+            query: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "researched" | "ambiguous" | "not_on_register";
+        };
+        /**
          * RuleCitationOut
          * @description The printed page of the pricing PDF and the verbatim span quoted from it.
          */
@@ -820,6 +945,22 @@ export interface components {
             service: string;
             /** Url */
             url: string;
+        };
+        /**
+         * ServicePriceGroupOut
+         * @description The catalogue items one website-described service matched, with its total.
+         */
+        ServicePriceGroupOut: {
+            /** Items */
+            items: components["schemas"]["SupportItemSummaryOut"][];
+            /** Label */
+            label: string;
+            /** Phrase */
+            phrase: string;
+            /** Service */
+            service: string;
+            /** Total */
+            total: number;
         };
         /**
          * ServicePriceOut
@@ -1284,6 +1425,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProviderPageOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    research_research_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResearchIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResearchOut"];
                 };
             };
             /** @description Validation Error */

@@ -1,0 +1,38 @@
+# Research golden providers: register providers with stored pages the dossier is scored on.
+# Every entry is a registered (ABN-linked) site already hand-labelled in
+# evals/extraction_labels.yaml (`labelled_by: agent`), so no new labelling was needed. The
+# eval (evals/test_research.py) asserts the dossier's register facts exactly against the
+# register database and the website services' recall against those labels, replaying the
+# recorded extraction cache — no model call. It skips visibly when data/ is absent.
+
+providers:
+- abn: "26616783325"
+  name: "Adapt Housing"
+  labelled_by: "agent"
+- abn: "46394227593"
+  name: "Advance Care Solutions"
+  labelled_by: "agent"
+- abn: "54609868993"
+  name: "Plan Partners - Queensland"
+  labelled_by: "agent"
+- abn: "31651264658"
+  name: "Sunnysights Independent Living"
+  labelled_by: "agent"
+- abn: "66654767709"
+  name: "Nexus Care Services"
+  labelled_by: "agent"
+- abn: "79653949225"
+  name: "Sisters in the City"
+  labelled_by: "agent"
+- abn: "16130055408"
+  name: "Aspire Early Intervention Brisbane"
+  labelled_by: "agent"
+- abn: "23646480784"
+  name: "Diverse Disability Services"
+  labelled_by: "agent"
+- abn: "43669628255"
+  name: "VISION & GOALS PTY LTD (NDIS & MENTAL HEALTH SERVICES"
+  labelled_by: "agent"
+- abn: "86633753947"
+  name: "KS Life Care (QLD)"
+  labelled_by: "agent"
