@@ -499,7 +499,7 @@ class TracingOut(BaseModel):
 class MetaOut(BaseModel):
     """What the page needs to label itself truthfully: the configured model ids (empty
     strings when unset), the data snapshots and sources, the tracing status, and where
-    the chat keeps its memory. Nothing here is hard-coded in the front end."""
+    the data lives. Nothing here is hard-coded in the front end."""
 
     llm_model: str
     embed_model: str
@@ -511,6 +511,7 @@ class MetaOut(BaseModel):
     rule_chunk_strategy: str
     tracing: TracingOut
     chat_memory: str
+    database: str
 
 
 class ChatIn(BaseModel):

@@ -90,6 +90,7 @@ from ndis.config import (
     llm_configured,
     llm_model,
     rule_chunk_strategy,
+    server_mode,
 )
 from ndis.domain.catalogue import CATALOGUE_TITLE, FINANCIAL_YEAR
 from ndis.domain.locality import (
@@ -145,6 +146,15 @@ def _locality_422(
 
 
 def create_app() -> FastAPI:
+    """The composition root of the API. A server deployment (``NDIS_SERVER`` set,
+    ticket 40's cutover) reads Postgres only: it fails fast here, before serving a
+    request, when ``NDIS_DATABASE_URL`` is missing — the SQLite paths stay the
+    documented local/dev fallback."""
+    if server_mode() and not database_url():
+        raise RuntimeError(
+            "NDIS_SERVER=1 requires NDIS_DATABASE_URL: a server deployment serves "
+            "Postgres only, and the SQLite paths are the local/dev fallback"
+        )
     app = FastAPI(title="NDIS Provider Navigator", version="0.1.0")
     app.add_middleware(
         CORSMiddleware,
@@ -485,7 +495,8 @@ def chat_thread(
 
 def meta() -> MetaOut:
     """The facts the page labels itself with: model ids and data snapshots from the
-    configuration and the filesystem, never from the front end's code."""
+    configuration and the filesystem, the served database backend, never from the
+    front end's code."""
     return MetaOut(
         llm_model=llm_model(),
         embed_model=embed_model(),
@@ -497,6 +508,7 @@ def meta() -> MetaOut:
         rule_chunk_strategy=rule_chunk_strategy(),
         tracing=TracingOut(configured=langfuse_enabled(), url=tracing_url()),
         chat_memory="postgres" if database_url() else "in_memory",
+        database="postgres" if database_url() else "sqlite",
     )
 
 

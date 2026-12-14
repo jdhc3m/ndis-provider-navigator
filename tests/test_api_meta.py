@@ -50,6 +50,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     for name in MODEL_ENV + TRACING_ENV:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.delenv(DATABASE_URL_ENV, raising=False)
+    monkeypatch.delenv(dependencies.SERVER_ENV, raising=False)
     monkeypatch.setenv(REGISTER_CSV_ENV, str(tmp_path / "register.csv"))
     monkeypatch.setenv(DB_PATH_ENV, str(tmp_path / "ndis.db"))
     monkeypatch.setenv(WEB_DIST_ENV, str(tmp_path / "dist"))
@@ -71,6 +72,7 @@ def test_meta_reports_unconfigured_models_and_missing_data(clean_env: Path) -> N
         "rule_chunk_strategy": "heading",
         "tracing": {"configured": False, "url": None},
         "chat_memory": "in_memory",
+        "database": "sqlite",
     }
     assert "2025-26" in PRICING_DOCUMENT_TITLE  # the document ticket 06 indexed, not a copy
 
@@ -84,7 +86,38 @@ def test_meta_reports_the_postgres_chat_memory_when_the_database_url_is_set(
     monkeypatch.setenv(DATABASE_URL_ENV, "postgresql://user:pass@localhost:5432/ndis")
     response = TestClient(create_app()).get("/meta")
     assert response.status_code == 200
-    assert response.json()["chat_memory"] == "postgres"
+    body = response.json()
+    assert body["chat_memory"] == "postgres"
+    assert body["database"] == "postgres"
+
+
+def test_meta_reports_sqlite_while_the_local_dev_default_stands(clean_env: Path) -> None:
+    """The cutover (ticket 40) leaves the fresh-clone dev path on SQLite with zero
+    cloud dependency: no env, sqlite disclosure."""
+    assert TestClient(create_app()).get("/meta").json()["database"] == "sqlite"
+
+
+def test_server_mode_refuses_to_start_without_the_database_url(
+    clean_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cutover (ticket 40): a server deployment reads Postgres only. ``NDIS_SERVER``
+    without ``NDIS_DATABASE_URL`` fails fast at startup instead of silently serving
+    the SQLite fallback."""
+    monkeypatch.setenv(dependencies.SERVER_ENV, "1")
+    with pytest.raises(RuntimeError, match="NDIS_DATABASE_URL"):
+        create_app()
+
+
+def test_server_mode_starts_with_the_database_url(
+    clean_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(dependencies.SERVER_ENV, "1")
+    monkeypatch.setenv(DATABASE_URL_ENV, "postgresql://user:pass@localhost:5432/ndis")
+    response = TestClient(create_app()).get("/meta")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["database"] == "postgres"
+    assert body["chat_memory"] == "postgres"
 
 
 def test_meta_reports_the_configured_models_snapshot_and_tracing(

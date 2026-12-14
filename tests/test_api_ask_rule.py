@@ -15,6 +15,7 @@ from ndis.adapters.pgvector_rule_store import PgvectorRuleStore
 from ndis.api import dependencies
 from ndis.api.app import ask_rule, create_app
 from ndis.api.dependencies import (
+    DATABASE_URL_ENV,
     EMBEDDING_CACHE_ENV,
     RULE_INDEX_PATH_ENV,
     RULE_INDEX_URL_ENV,
@@ -276,3 +277,47 @@ def test_rule_embedding_cache_follows_the_rule_index_backend(
     monkeypatch.delenv(RULE_INDEX_URL_ENV)
     monkeypatch.setenv(EMBEDDING_CACHE_ENV, str(tmp_path / "cache.db"))
     assert isinstance(dependencies.rule_embedding_cache(), EmbeddingCache)
+
+
+# --- The cutover: one URL serves a server deployment (ticket 40) -----------------------------
+
+
+def test_a_server_deployment_serves_the_rule_index_from_the_database(
+    monkeypatch: pytest.MonkeyPatch,
+    pg_rule_store: PgvectorRuleStore,
+    postgres_test_url: str,
+) -> None:
+    """On a server deployment (``NDIS_SERVER``) the rule index follows the served
+    database — one fly secret drives every database role — and the query-time
+    embedding cache follows the index. ``NDIS_RULE_INDEX_URL`` still overrides, for
+    a deliberately split setup."""
+    pg_rule_store.replace_strategy(
+        STRATEGY_FIXED, (PricingChunk(STRATEGY_FIXED, 12, "pg text"),), ((1.0, 0.0),)
+    )
+    monkeypatch.setenv(dependencies.SERVER_ENV, "1")
+    monkeypatch.setenv(DATABASE_URL_ENV, postgres_test_url)
+    monkeypatch.delenv(RULE_INDEX_URL_ENV, raising=False)
+    assert dependencies.rule_index_on_postgres() == postgres_test_url
+    store = dependencies.rule_store()
+    assert isinstance(store, PgvectorRuleStore)
+    assert store is dependencies.pgvector_rule_store_for(postgres_test_url)
+    assert isinstance(dependencies.rule_embedding_cache(), PgvectorEmbeddingCache)
+    monkeypatch.setenv(RULE_INDEX_URL_ENV, DEAD_URL)
+    with pytest.raises(SQLAlchemyError):
+        dependencies.rule_store()
+
+
+def test_a_local_postgres_database_keeps_the_sqlite_vec_index(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The dual adapter stays (cutover decision): pointing the app at Postgres
+    without ``NDIS_SERVER`` keeps the documented local/dev fallback — the sqlite-vec
+    file — so a fresh clone needs no cloud and a local Postgres experiment keeps its
+    own index selection."""
+    monkeypatch.setenv(DATABASE_URL_ENV, "postgresql://user:pass@localhost:5432/ndis")
+    monkeypatch.delenv(RULE_INDEX_URL_ENV, raising=False)
+    monkeypatch.delenv(dependencies.SERVER_ENV, raising=False)
+    index = tmp_path / "index.db"
+    monkeypatch.setenv(RULE_INDEX_PATH_ENV, str(index))
+    assert dependencies.rule_index_on_postgres() == ""
+    assert dependencies.rule_index_database_path() == index
