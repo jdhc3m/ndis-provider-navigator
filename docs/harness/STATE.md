@@ -1,6 +1,7 @@
 # Foreman resume state
 
-Updated: 2026-12-14 (Australia/Brisbane), after ticket 38 (PR #98). Tickets
+Updated: 2026-12-14 (Australia/Brisbane), after ticket 39 (SQLite→Postgres migration
+script). Tickets
 00–18 and 25 are on `main` with green CI; the board carries tickets 19–24
 (issues #58–#63, LangGraph/chat/research), 26–33 (#76–#83, the deployment
 phase — see `docs/deploy.md`, decided with the owner 2026-11-24: Fly.io,
@@ -696,10 +697,34 @@ updated. Facts the Builder of ticket 09 needs:
   green against the durable saver; shape/parity tests untouched. Inventory test
   subtracts the four upstream checkpoint tables on the postgres backend. Measured:
   sqlite 1007 passed / 18 skipped (6 new skip); postgres 1034 passed / 1 skipped.
-  Gates-are-the-review (deterministic conveyor). Follow-ups (not ticketed): the
+  Gates-are-the-review (deterministic conveyor).   Follow-ups (not ticketed): the
   saver's single connection has no reconnect (a database restart mid-process fails
   chat requests until the next process start — the ticket 37 `pool_pre_ping` class);
   upstream `delete_thread` unused (the 50-turn cap bounds each thread, not the table).
+
+- Ticket 39 — SQLite to Cloud SQL migration script with verification (issue #91, PR
+  pending at write time). Note: `docs/learning/39-sqlite-to-postgres-migration.md`;
+  runbook: `docs/runbooks/migrate-to-cloud-sql.md` (new directory — the deploy-phase
+  runbooks land here). `scripts/migrate_sqlite_to_postgres.py` copies the four SQLite
+  stores (app DB, private Maps export incl. the materialised `provider_summary` view
+  under a `maps_` prefix, rule index via the ticket-37 port, embedding cache merged)
+  with truncate-and-load idempotency (justified: the SQLite files stay the source of
+  truth until ticket 40) and exits 2 on any verification mismatch. Verification =
+  per-table row counts + Python-sorted canonical checksums (float.hex, collation-
+  independent) + rule-index vector comparison at the ticket-37 tolerance + probe
+  searches through both stores. One content transformation, discovered on the real
+  data: NUL bytes in scraped Maps page text (Postgres text cannot hold them) are
+  stripped on load and identically in the canonical form. Real-data rehearsal on the
+  local pgvector Docker: 20/20 checks, ~82 s; `--verify-only` re-green. Tests:
+  `tests/test_migrate_sqlite_to_postgres.py`, postgres-backend-only (11 passed; 2
+  passed / 9 skipped on sqlite) — round trip, idempotent re-run, corruption probes
+  (row edit, row delete, chunk text, zeroed vector, cache row, dropped table) each
+  exit 2, dry-run writes nothing, outlet sequence continues after explicit rowids.
+  Zero new dependencies. Gates-are-the-review (deterministic conveyor). AC status:
+  AC 1 done in CI; AC 2's real Cloud SQL run is blocked by ticket 35 (#87) — the
+  runbook records the rehearsal as the reference and the owner executes the real run
+  after provisioning; AC 3 structurally guaranteed (the script reads only the four
+  named SQLite files; nothing under `data/private/cost/` is ever opened).
 
 - Ticket 21 — Provider research graph (issue #60, PR #100). Note:
   `docs/learning/21-research-graph.md`; graph diagram
@@ -736,10 +761,14 @@ updated. Facts the Builder of ticket 09 needs:
 ## In progress
 
 - None. Ticket 22 (issue #61) is next in the LangGraph chain (research in
-  the chat: routing, subgraph, dossier card). Ticket 20 stays closed
-  (superseded by merged ticket 38). The Postgres epic conveyor continues
-  independently: ticket 35 (#87) stays blocked on owner GCP provisioning
-  (instance/SA key pending).
+  the chat: routing, subgraph and the dossier card — builds directly on
+  ticket 19's streaming and ticket 21's research graph). Ticket 20 stays
+  closed (superseded by merged ticket 38). The Postgres epic conveyor
+  continues: ticket 35 (#87) stays blocked on owner GCP provisioning
+  (instance/SA key pending); ticket 39 (#91) shipped the migration script +
+  runbook, whose real Cloud SQL run executes after 35; ticket 40 (#92,
+  cutover) stays queued behind the owner's real run of
+  `docs/runbooks/migrate-to-cloud-sql.md`.
 
 ## Handoff (2026-11-23)
 
