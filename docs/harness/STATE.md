@@ -589,11 +589,51 @@ updated. Facts the Builder of ticket 09 needs:
   hang to lock starvation by a hung upstream model call inside the critical
   section (  client timeout → 502 → lock released; not a deadlock).
 
+- Ticket 19 — Live progress: stream graph steps to the chat (issue #58, PR
+  #95). Note: `docs/learning/19-live-progress.md`; `langgraph-map.md` gained
+  stream-mode and custom-event rows (no graph file changed, no diagram
+  drift). `POST /chat/stream` + `POST /chat/{thread_id}/resume/stream` answer
+  `text/event-stream` (`step`/`progress`/`needs_input`/`answer`/`error`;
+  ends after the terminal event); the answer event is the exact `POST /chat`
+  payload; plain endpoints byte-identical (probe-compared vs origin/main).
+  Chunk→event mapping is one pure function in
+  `adapters/graphs/stream_events.py` (v2 chunks, `subgraphs=True`; step
+  summaries reused from the `Step` records — nothing new computed, no page
+  text or raw model payload in any event, asserted). Run happens in a worker
+  thread owning the chat turn-lock (`adapters/chat_stream.py`); the SSE
+  request thread only drains a queue — a client disconnect stops only the
+  reader, the `finally` releases the lock, the thread stays usable (Starlette
+  never closes a sync body in `iterate_in_threadpool`, so lock-in-generator
+  would leak). Preflight failures stream as `error` events (machine reasons
+  `thread_not_found`/`thread_full`/`nothing_pending`) because the check must
+  sit under the lock inside the stream; plain endpoints keep 404/409. Web:
+  fetch + ReadableStream, no new dependency; steps in a `role="status"`
+  region, collapse into "How this answer was built"; broken stream → one
+  `GET /chat/{thread_id}` fallback; ticket-17 generation guard extended to
+  streams; resume steps render in a lean status card (review nit).
+  `progress` events are plumbed and unit-tested but no node emits one yet —
+  ticket 21's research nodes will. Event types in OpenAPI, `schema.d.ts`
+  regenerated (SCHEMA STABLE). Measured: 979 passed / 9 skipped (+20),
+  coverage 95.71%; eval 15 passed / 3 skipped (~13 min); 53 Vitest; zero new
+  deps. Review: full (new class), round 1 APPROVE, 0 must-fix (record: PR
+  comment); 3 nits applied pre-push (resume steps, SSE
+  Cache-Control/X-Accel-Buffering headers for Fly's proxy; the duplicate
+  import merge is enforced apart by ruff isort). Live check on this machine
+  (real LLM, real browser over CDP): first turn steps at ~7.2 s, answer
+  ~8.8 s; rewrite follow-up "what about 4001?" through the streaming path
+  ≤ 13 s — this closed ticket 17's pending live follow-up check. Follow-ups
+  (not ticketed): unguarded `JSON.parse` in the web SSE block parser (broken
+  block routes to the fallback instead of being skipped); `mock.ts` emits
+  steps synchronously so mock mode shows no intermediate steps.
+
 ## In progress
 
-- None. Ticket 18 merged (PR #74); ticket 19 (issue #58) is next — live step
-  progress streaming, which also closes ticket 17's pending live follow-up
-  check.
+- None. Ticket 21 (issue #60) is next in the LangGraph chain (ticket 20 #59
+  is closed — superseded by ticket 38 of the Postgres epic; ticket 21's
+  dependency is ticket 19's streaming, now merged). The Postgres epic
+  conveyor continues independently: ticket 35 (#87) stays blocked on owner
+  GCP provisioning (project created; instance/SA key pending); the Foreman
+  may take epic tickets 36+ between LangGraph tickets while 35 is blocked.
 
 ## Handoff (2026-11-23)
 
@@ -609,10 +649,10 @@ leaner-process PR #69) — one over the brief's limit of three per thread.
 - The default `uv run pytest` is fast everywhere now (~45 s); the pre-push
   full gate is `uv run pytest -m eval --no-cov` (selects the slow suites;
   ~1–12 min — the chat golden is fast since ticket 17).
-- Pending verification items, first things to finish: one live follow-up
-  (rewrite) turn + a third turn through the chat page (ticket 17's AC) when
-  the daily quota resets, and ticket 15's live one-question run of
-  `scripts/run_ask_graph.py` if the demo needs it.
+- Pending verification items: the ticket-17 live follow-up (rewrite) turn is
+  DONE (closed by ticket 19's live check, 2026-12-14); ticket 15's live
+  one-question run of `scripts/run_ask_graph.py` remains, only if the demo
+  needs it.
 - The free-tier quota resets roughly daily; captures (43 payloads for ticket
   16's cache) should run right after a reset. `--only SUBSTRING` on
   `scripts/parse_intent_cache.py` makes targeted re-captures cheap.
@@ -694,10 +734,12 @@ referenced exists. The Maps regex taxonomy lives in the DB `services` table
 
 ## Next
 
-- **Ticket 19 — Live progress: stream graph steps to the chat (issue #58) is
-  next**, then 20–24 in number order (each depends on the previous); run
-  under the leaner-process decision of 2026-11-23 (one PR per ticket;
-  ticket 19 adds streaming, likely another new-class ticket → full review).
+- **Ticket 21 — Provider research graph (issue #60) is next** in the
+  LangGraph chain (ticket 20 #59 closed — superseded by epic ticket 38), now
+  that ticket 19's streaming landed (PR #95, 2026-12-14); run under the
+  leaner-process decision of 2026-11-23 (one PR per ticket). The Postgres
+  epic (34–40) continues on the conveyor in parallel: 35 blocked on owner
+  provisioning, 36+ unattended between LangGraph tickets.
 - **LLM quota facts for the phase (2026-11-23).** The free-tier daily quota
   covered ticket 18's captures (6 payloads, no 429s) but died during the
   review probe: the native endpoint returns 429, and the OpenAI-compat
