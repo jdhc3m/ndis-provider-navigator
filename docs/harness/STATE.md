@@ -701,15 +701,45 @@ updated. Facts the Builder of ticket 09 needs:
   chat requests until the next process start — the ticket 37 `pool_pre_ping` class);
   upstream `delete_thread` unused (the 50-turn cap bounds each thread, not the table).
 
+- Ticket 21 — Provider research graph (issue #60, PR #100). Note:
+  `docs/learning/21-research-graph.md`; graph diagram
+  `docs/graphs/research_graph.md` with drift test; `langgraph-map.md` rows
+  for Send, bounded loop, RetryPolicy, recursion_limit, idempotent nodes.
+  `POST /research` ({abn|name, refresh}) over a code-decided graph:
+  resolve (not_on_register/ambiguous fetch nothing) → register facts →
+  stored pages or on-demand polite home fetch → Send fan-out of the existing
+  extraction → bounded assess/pick_more_pages loop (≤2 rounds, ≤6 pages,
+  token budget, recursion_limit) → price_context (ticket 14) → cross_check
+  flags (exact neutral wording in domain) → idempotent findings upsert →
+  dossier (facts + verbatim quotes, evidence-gated; never scores).
+  `FindingCache` port: PgFindingCache in `ndis_chat.research_findings`
+  (RLS, upsert (abn, source, kind, value), quotes ≤400 chars + URLs only,
+  page text never leaves data/private/pages/, Maps-only places never
+  researched or persisted), RESEARCH_TTL_DAYS=30, refresh bypasses, NoOp
+  cache without CHAT_DATABASE_URL. Send runs max_concurrency=1 (shared
+  un-locked model client + polite fetcher pacing; documented in the graph
+  docstring); RetryPolicy(retry_on=TransientFetchError) on fetch nodes with
+  final-attempt degrade to a website-unavailable dossier that keeps register
+  facts. Measured: 1073 passed / 29 skipped (+~50); pg backend 1097 passed /
+  7 skipped; eval 15 passed / 4 skipped (~11 min) with new floor
+  research_service_recall: 0.8 (extraction-cache replay, no model); 53
+  Vitest; zero new deps. Review: full (new class) APPROVE 0 must-fix
+  (record: PR comment), 20/20 uvicorn probes; nits → follow-ups (permissive
+  RLS policy, two no-op loop rounds when no services, script limits_hit
+  fold). Live: 4 providers recorded in `reports/research.md` — on-demand
+  fetch works, cached run 57.2 s → 0.0 s (0 fetch/0 model), refresh
+  bypasses, max_rounds named; NOTE the daily LLM quota died just before the
+  runs (compat 404 signature) so per-run token/cost totals for a successful
+  extraction are PENDING the reset — recorded honestly in the report, no
+  other AC affected.
+
 ## In progress
 
-- None. Ticket 21 (issue #60) is next in the LangGraph chain (ticket 20 #59
-  is closed — superseded by ticket 38 of the Postgres epic, merged the same
-  day; ticket 21's dependency is ticket 19's streaming, now merged). The
-  Postgres epic conveyor continues independently: ticket 35 (#87) stays
-  blocked on owner GCP provisioning (project created; instance/SA key
-  pending); the Foreman may take epic tickets 36+ between LangGraph tickets
-  while 35 is blocked.
+- None. Ticket 22 (issue #61) is next in the LangGraph chain (research in
+  the chat: routing, subgraph, dossier card). Ticket 20 stays closed
+  (superseded by merged ticket 38). The Postgres epic conveyor continues
+  independently: ticket 35 (#87) stays blocked on owner GCP provisioning
+  (instance/SA key pending).
 
 ## Handoff (2026-11-23)
 
