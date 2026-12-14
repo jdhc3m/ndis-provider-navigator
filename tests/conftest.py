@@ -22,6 +22,7 @@ from sqlalchemy import Engine, text
 from sqlalchemy.engine import make_url
 
 from ndis.adapters.database import create_database_engine
+from ndis.adapters.pgvector_rule_store import PgvectorRuleStore
 from ndis.adapters.sqlite_repository import (
     Base,
     SqlAlchemyPostcodeCentroids,
@@ -234,6 +235,36 @@ def postgres_admin(db_backend: str) -> Iterator[Engine | None]:
         with admin.connect() as connection:
             connection.execute(text(f"DROP DATABASE IF EXISTS {POSTGRES_TEST_DB} WITH (FORCE)"))
         admin.dispose()
+
+
+@pytest.fixture
+def postgres_test_url(db_backend: str, postgres_admin: Engine | None) -> str:
+    """The test database URL for adapters that open their own engine (the pgvector rule
+    index and the Postgres embedding cache, ticket 37). Depends on the session's
+    ``postgres_admin`` so the shared test database exists; skips when the suite runs
+    on the SQLite backend — there is no Postgres to point them at."""
+    if db_backend != "postgres":
+        pytest.skip("needs the postgres test backend")
+    return _postgres_test_url()
+
+
+def drop_rule_tables(url: str) -> None:
+    """A clean slate for the pgvector rule store: its tables are not part of the
+    repository metadata the ``engine`` fixture resets per test."""
+    engine = create_database_engine(url)
+    with engine.begin() as connection:
+        connection.execute(text("DROP TABLE IF EXISTS rule_chunks"))
+        connection.execute(text("DROP TABLE IF EXISTS rule_meta"))
+    engine.dispose()
+
+
+@pytest.fixture
+def pg_rule_store(postgres_test_url: str) -> Iterator[PgvectorRuleStore]:
+    """A fresh pgvector rule store over the shared test database."""
+    drop_rule_tables(postgres_test_url)
+    store = PgvectorRuleStore(postgres_test_url)
+    yield store
+    store.close()
 
 
 @pytest.fixture

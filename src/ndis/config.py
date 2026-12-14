@@ -88,6 +88,14 @@ def rule_index_path() -> Path:
     return Path(os.environ.get("RULE_INDEX_PATH", "").strip() or "data/rule_index.db")
 
 
+def rule_index_database_url() -> str:
+    """Postgres URL serving the rule index and the query-time embedding cache
+    (``NDIS_RULE_INDEX_URL``). Empty — the default — keeps the sqlite-vec file from
+    :func:`rule_index_path` and the private SQLite embedding cache until the ticket 40
+    cutover; a ``postgresql://`` URL serves them from pgvector in that database."""
+    return os.environ.get("NDIS_RULE_INDEX_URL", "").strip()
+
+
 def rule_top_k() -> int:
     """How many chunks are retrieved per rule question."""
     raw = os.environ.get("RULE_TOP_K", "").strip()

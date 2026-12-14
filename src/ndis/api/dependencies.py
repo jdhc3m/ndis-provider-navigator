@@ -10,6 +10,7 @@ from fastapi import Depends, HTTPException
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine
+from sqlalchemy.exc import SQLAlchemyError
 
 from ndis.adapters.ask_evidence import ExtractionEvidenceSource
 from ndis.adapters.cached_embedding import CachedEmbeddingClient
@@ -17,6 +18,8 @@ from ndis.adapters.database import create_database_engine
 from ndis.adapters.embedding_cache import EmbeddingCache
 from ndis.adapters.graphs.chat_graph import build_chat_graph
 from ndis.adapters.llm_client import OpenAICompatibleClient
+from ndis.adapters.pgvector_embedding_cache import PgvectorEmbeddingCache
+from ndis.adapters.pgvector_rule_store import PgvectorRuleStore
 from ndis.adapters.rule_vector_store import SqliteVecRuleStore
 from ndis.adapters.sqlite_repository import (
     SqlAlchemyPostcodeCentroids,
@@ -37,7 +40,7 @@ from ndis.application.ask import (
 from ndis.application.catalogue import GetPriceLimit, SearchSupportItems, SupportItemRepository
 from ndis.application.chat import ChatDeps
 from ndis.application.extraction import TokenBudget
-from ndis.application.pricing import AskRule, EmbeddingClient
+from ndis.application.pricing import AskRule, EmbeddingClient, RuleVectorStore
 from ndis.application.providers import (
     ListProviders,
     LocalityResolver,
@@ -73,6 +76,7 @@ CORS_ORIGINS_ENV = "CORS_ORIGINS"
 # The Vite dev server's origins; the built page is same-origin and needs no CORS.
 DEFAULT_CORS_ORIGINS = ("http://localhost:5173", "http://127.0.0.1:5173")
 RULE_INDEX_PATH_ENV = "RULE_INDEX_PATH"
+RULE_INDEX_URL_ENV = "NDIS_RULE_INDEX_URL"
 # Token budget for one question: one embedding call plus one judge call over a handful
 # of 600-token chunks never comes near this.
 QUESTION_BUDGET = 200_000
@@ -201,7 +205,7 @@ def search_support_items_use_case(
 
 def rule_index_database_path() -> Path:
     """The sqlite-vec index file from ``RULE_INDEX_PATH``, defaulting to
-    ``data/rule_index.db``."""
+    ``data/rule_index.db``. Only meaningful while ``NDIS_RULE_INDEX_URL`` is unset."""
     return Path(os.environ.get(RULE_INDEX_PATH_ENV) or rule_index_path())
 
 
@@ -210,7 +214,29 @@ def rule_store_for(path: Path) -> SqliteVecRuleStore:
     return SqliteVecRuleStore(path)
 
 
-def rule_store() -> SqliteVecRuleStore:
+@lru_cache(maxsize=2)
+def pgvector_rule_store_for(url: str) -> PgvectorRuleStore:
+    return PgvectorRuleStore(url)
+
+
+def rule_index_on_postgres() -> str:
+    """The configured rule-index Postgres URL, or the empty string (SQLite default)."""
+    return os.environ.get(RULE_INDEX_URL_ENV, "").strip()
+
+
+def rule_store() -> RuleVectorStore:
+    """The configured rule index: pgvector when ``NDIS_RULE_INDEX_URL`` is set (503
+    while its table holds no chunks), the sqlite-vec file otherwise (503 while the
+    file is missing)."""
+    url = rule_index_on_postgres()
+    if url:
+        store = pgvector_rule_store_for(url)
+        if store.is_empty():
+            raise HTTPException(
+                status_code=503,
+                detail="rule index not built yet; run scripts/build_rule_index.py",
+            )
+        return store
     path = rule_index_database_path()
     if not path.exists():
         raise HTTPException(
@@ -225,7 +251,18 @@ def embedding_cache_for(path: Path) -> EmbeddingCache:
     return EmbeddingCache(path)
 
 
-def rule_embedding_cache() -> EmbeddingCache:
+@lru_cache(maxsize=2)
+def pgvector_embedding_cache_for(url: str) -> PgvectorEmbeddingCache:
+    return PgvectorEmbeddingCache(url)
+
+
+def rule_embedding_cache() -> EmbeddingCache | PgvectorEmbeddingCache:
+    """The query-time embedding cache: a content-hash table in the rule index's
+    Postgres database when ``NDIS_RULE_INDEX_URL`` is set, the private SQLite file
+    otherwise. The build-time cache stays SQLite either way (documented split)."""
+    url = rule_index_on_postgres()
+    if url:
+        return pgvector_embedding_cache_for(url)
     return embedding_cache_for(Path(os.environ.get(EMBEDDING_CACHE_ENV) or DEFAULT_EMBEDDING_CACHE))
 
 
@@ -255,7 +292,7 @@ def question_llm_client() -> OpenAICompatibleClient:
 
 
 def ask_rule_use_case(
-    store: Annotated[SqliteVecRuleStore, Depends(rule_store)],
+    store: Annotated[RuleVectorStore, Depends(rule_store)],
 ) -> AskRule:
     """One use case per question; the embedding cache is shared, the LLM clients and
     their token budgets are fresh per request."""
@@ -282,9 +319,9 @@ def claim_evidence_source() -> ClaimEvidenceSource:
     )
 
 
-def rule_answerer_for(store: SqliteVecRuleStore | None) -> RuleAnswerer:
+def rule_answerer_for(store: RuleVectorStore | None) -> RuleAnswerer:
     """The ticket 06 pipeline over the given store, or a refusing stand-in when the
-    index file is missing (a combined answer degrades, it does not fail)."""
+    index is missing (a combined answer degrades, it does not fail)."""
     if store is None:
         return MissingIndexRuleAnswerer()
     embedder: EmbeddingClient = traced(
@@ -322,9 +359,21 @@ def ask_use_case(
     )
 
 
-def rule_store_maybe() -> SqliteVecRuleStore | None:
-    """The rule index when built, else ``None`` — unlike ``rule_store``, this never
-    raises, because a /ask question that needs no rules must still be answerable."""
+def rule_store_maybe() -> RuleVectorStore | None:
+    """The rule index when built and reachable, else ``None`` — unlike ``rule_store``,
+    this never raises, because a /ask question that needs no rules must still be
+    answerable. On the Postgres backend an unreachable database or a missing pgvector
+    extension counts as "not built" (the same degrade-to-refusal the missing file gets)."""
+    url = rule_index_on_postgres()
+    if url:
+        try:
+            store = pgvector_rule_store_for(url)
+        except SQLAlchemyError:
+            return None
+        try:
+            return None if store.is_empty() else store
+        except SQLAlchemyError:
+            return None
     path = rule_index_database_path()
     return rule_store_for(path) if path.exists() else None
 

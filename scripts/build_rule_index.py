@@ -1,9 +1,13 @@
 """Build the pricing-rule vector index: chunk the PDF with both strategies, embed through
-the bounded adapter (disk cache; reruns never re-embed), store in sqlite-vec.
+the bounded adapter (disk cache; reruns never re-embed), store in sqlite-vec or, with
+``--index-url``, in the pgvector rule store of a Postgres database.
 
 Smoke first: ``--smoke`` embeds only a few chunks per strategy so retrieval can be
 verified before the full corpus is paid for. Requires the environment from
-``~/.config/ndis/.env`` (``LLM_BASE_URL``, ``LLM_API_KEY``, ``EMBED_MODEL``).
+``~/.config/ndis/.env`` (``LLM_BASE_URL``, ``LLM_API_KEY``, ``EMBED_MODEL``). The
+embedding cache is always the local SQLite file (``--cache``): build-time artefacts
+stay next to the other model-call caches on the build machine, while the *served*
+query-time cache follows the index backend (``NDIS_RULE_INDEX_URL``).
 """
 
 import argparse
@@ -14,6 +18,7 @@ from pathlib import Path
 from ndis.adapters.cached_embedding import CachedEmbeddingClient
 from ndis.adapters.embedding_cache import EmbeddingCache
 from ndis.adapters.llm_client import OpenAICompatibleClient
+from ndis.adapters.pgvector_rule_store import PgvectorRuleStore
 from ndis.adapters.pricing_pdf import PricingPdf
 from ndis.adapters.rule_vector_store import SqliteVecRuleStore
 from ndis.adapters.tracing import flush, traced
@@ -34,6 +39,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pdf", type=Path, default=DEFAULT_PDF)
     parser.add_argument("--index", type=Path, default=DEFAULT_INDEX)
+    parser.add_argument(
+        "--index-url",
+        default="",
+        help="write into the pgvector rule store at this Postgres URL instead of the "
+        "sqlite-vec file (the served NDIS_RULE_INDEX_URL)",
+    )
     parser.add_argument("--cache", type=Path, default=DEFAULT_CACHE)
     parser.add_argument("--strategy", choices=(*CHUNK_STRATEGIES, "both"), default="both")
     parser.add_argument("--batch-size", type=int, default=32)
@@ -78,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
         cache,
         embed_model(),
     )
-    store = SqliteVecRuleStore(args.index)
+    store = PgvectorRuleStore(args.index_url) if args.index_url else SqliteVecRuleStore(args.index)
     strategies = list(CHUNK_STRATEGIES) if args.strategy == "both" else [args.strategy]
     try:
         for strategy in strategies:
