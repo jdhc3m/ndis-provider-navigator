@@ -208,7 +208,7 @@ def test_built_front_end_is_served_after_the_api_routes(
 def test_export_openapi_is_deterministic_and_documents_every_route(tmp_path: Path) -> None:
     first = tmp_path / "a.json"
     second = tmp_path / "b.json"
-    assert export_openapi(first) == 9
+    assert export_openapi(first) == 11
     export_openapi(second)
     assert first.read_bytes() == second.read_bytes()
     document = json.loads(first.read_text())
@@ -219,11 +219,16 @@ def test_export_openapi_is_deterministic_and_documents_every_route(tmp_path: Pat
         "/ask-rule",
         "/ask",
         "/chat",
+        "/chat/stream",
         "/chat/{thread_id}/resume",
+        "/chat/{thread_id}/resume/stream",
         "/chat/{thread_id}",
         "/meta",
     }
     assert "StepOut" in document["components"]["schemas"]
+    # The streamed events are Pydantic models the page's generated types come from.
+    for event in ("StepEvent", "ProgressEvent", "AnswerEvent", "NeedsInputEvent", "ErrorEvent"):
+        assert event in document["components"]["schemas"]
     assert "MetaOut" in document["components"]["schemas"]
     result = subprocess.run(
         [sys.executable, "scripts/export_openapi.py", str(tmp_path / "cli.json")],
@@ -232,5 +237,5 @@ def test_export_openapi_is_deterministic_and_documents_every_route(tmp_path: Pat
         text=True,
     )
     assert result.returncode == 0, result.stderr
-    assert "wrote 9 paths" in result.stdout
+    assert "wrote 11 paths" in result.stdout
     assert (tmp_path / "cli.json").read_bytes() == first.read_bytes()

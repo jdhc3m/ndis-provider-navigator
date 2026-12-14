@@ -5,7 +5,7 @@ files."""
 
 import threading
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query
@@ -15,6 +15,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
 
+from ndis.adapters.chat_stream import (
+    EventStreamResponse,
+    stream_turn,
+)
+from ndis.adapters.chat_stream import (
+    chat_turn_outcome as _chat_turn_outcome,
+)
 from ndis.adapters.tracing import langfuse_enabled, tracing_url
 from ndis.api.dependencies import (
     ask_rule_use_case,
@@ -37,6 +44,7 @@ from ndis.api.schemas import (
     ChatIn,
     ChatOut,
     ChatResumeIn,
+    ChatStreamEvent,
     ChatThreadOut,
     ChatTurnOut,
     LocalityCandidateOut,
@@ -60,10 +68,9 @@ from ndis.application.catalogue import (
 )
 from ndis.application.chat import (
     NOTHING_PENDING,
-    PENDING_KIND_CHOOSE_LOCALITY,
     THREAD_FULL,
     THREAD_NOT_FOUND,
-    standalone_question_of,
+    pending_question_of,
     thread_is_full,
     thread_turns,
 )
@@ -148,6 +155,16 @@ def create_app() -> FastAPI:
     app.post("/ask", response_model=AskOut)(ask)
     app.post("/chat", response_model=ChatOut)(chat)
     app.post("/chat/{thread_id}/resume", response_model=ChatOut)(chat_resume)
+    app.post(
+        "/chat/stream",
+        response_class=EventStreamResponse,
+        responses={200: {"model": ChatStreamEvent}},
+    )(chat_stream)
+    app.post(
+        "/chat/{thread_id}/resume/stream",
+        response_class=EventStreamResponse,
+        responses={200: {"model": ChatStreamEvent}},
+    )(chat_resume_stream)
     app.get("/chat/{thread_id}", response_model=ChatThreadOut)(chat_thread)
     app.get("/meta", response_model=MetaOut)(meta)
     # The built front end, mounted last so every API route above wins; absent until
@@ -291,37 +308,8 @@ _chat_turn_lock = threading.Lock()
 def _pending_of(interrupts: Sequence[Any]) -> PendingOut | None:
     """The pending question the run's interrupts carry, or ``None``: the payload the
     graph handed over when it paused, verbatim."""
-    for item in interrupts:
-        value = getattr(item, "value", None)
-        if isinstance(value, dict) and value.get("kind") == PENDING_KIND_CHOOSE_LOCALITY:
-            return PendingOut.model_validate(value)
-    return None
-
-
-def _chat_turn_outcome(
-    thread_id: str, final: Mapping[str, Any], state: Mapping[str, Any]
-) -> ChatOut:
-    """One turn's response: the completed turn when the graph stored one, or the pending
-    question it stopped on — ``needs_input`` with no answer."""
-    pending = _pending_of(final.get("__interrupt__") or ())
-    if pending is not None:
-        return ChatOut(
-            thread_id=thread_id,
-            status="needs_input",
-            standalone_question=standalone_question_of(state) or None,
-            rewritten=bool(state.get("rewritten", False)),
-            rewrite_reason=state.get("rewrite_reason"),
-            pending=pending,
-        )
-    turn = final["turns"][-1]
-    return ChatOut(
-        thread_id=thread_id,
-        status="answered",
-        standalone_question=turn["standalone_question"],
-        rewritten=turn["rewritten"],
-        rewrite_reason=turn["rewrite_reason"],
-        answer=AskOut.model_validate(turn["answer"]),
-    )
+    value = pending_question_of(interrupts)
+    return None if value is None else PendingOut.model_validate(value)
 
 
 def _invoke_turn(
@@ -408,6 +396,55 @@ def chat_resume(
             )
         final = _invoke_turn(graph, config, Command(resume=payload.option_id))
     return _chat_turn_outcome(thread_id, final, final)
+
+
+def chat_stream(
+    payload: ChatIn,
+    graph: Annotated[CompiledStateGraph, Depends(chat_graph)],
+    saver: Annotated[InMemorySaver, Depends(chat_checkpointer)],
+) -> EventStreamResponse:
+    """Answer one message as Server-Sent Events: each finished graph step as a ``step``
+    event, then the same reply ``POST /chat`` returns as the terminal ``answer`` or
+    ``needs_input`` event — or one ``error`` event when the run fails. The turn runs under
+    the same chat lock as the plain endpoint, so the cap check and the run stay atomic."""
+    config = _thread_config(payload.thread_id or str(uuid.uuid4()))
+    thread_id = config["configurable"]["thread_id"]
+    body = stream_turn(
+        graph,
+        saver,
+        config,
+        {"message": payload.message},
+        thread_id,
+        existing_thread=payload.thread_id is not None,
+        resume=False,
+        lock=_chat_turn_lock,
+    )
+    return EventStreamResponse(body, headers={"Cache-Control": "no-cache"})
+
+
+def chat_resume_stream(
+    thread_id: str,
+    payload: ChatResumeIn,
+    graph: Annotated[CompiledStateGraph, Depends(chat_graph)],
+    saver: Annotated[InMemorySaver, Depends(chat_checkpointer)],
+) -> EventStreamResponse:
+    """Finish a paused turn as Server-Sent Events, re-entering the same way the plain
+    resume does (``Command(resume=...)`` on the same checkpoint). Its nothing-pending check
+    runs under the same lock as the run, inside the worker, so the check and the run are
+    one atomic step exactly as on the plain endpoint."""
+    config = _thread_config(thread_id)
+    canonical = config["configurable"]["thread_id"]
+    body = stream_turn(
+        graph,
+        saver,
+        config,
+        Command(resume=payload.option_id),
+        canonical,
+        existing_thread=True,
+        resume=True,
+        lock=_chat_turn_lock,
+    )
+    return EventStreamResponse(body, headers={"Cache-Control": "no-cache"})
 
 
 def chat_thread(

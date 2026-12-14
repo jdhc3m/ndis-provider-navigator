@@ -3,7 +3,7 @@
 import uuid
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -595,3 +595,60 @@ class ChatThreadOut(BaseModel):
     thread_id: str
     turns: list[ChatTurnOut]
     pending: PendingOut | None = None
+
+
+# --- Streamed turns (ticket 19) --------------------------------------------------------------
+#
+# One Server-Sent Event per finished graph step, custom progress note, or the turn's end,
+# so a chat turn that takes seconds shows what it is doing instead of a bare spinner. The
+# stream carries only these display-oriented payloads: the terminal ``answer`` is the exact
+# ``POST /chat`` reply, the ``needs_input`` the paused turn, and no event ever carries page
+# text or a raw model payload.
+
+
+class StepEvent(BaseModel):
+    """One graph node finishing: its name, the short summary the answer's own step
+    records (never page text), and how long it took."""
+
+    type: Literal["step"] = "step"
+    node: str
+    summary: str
+    ms: int
+
+
+class ProgressEvent(BaseModel):
+    """A custom progress note a node sent mid-run through ``get_stream_writer()``."""
+
+    type: Literal["progress"] = "progress"
+    message: str
+
+
+class AnswerEvent(ChatOut):
+    """The streamed turn's end when it answered: the exact payload ``POST /chat`` returns,
+    tagged so the page can tell the terminal event apart."""
+
+    type: Literal["answer"] = "answer"
+
+
+class NeedsInputEvent(ChatOut):
+    """The streamed turn's end when it paused: the ticket-18 pending question, in the same
+    payload ``POST /chat`` returns for a paused turn, tagged as the terminal event."""
+
+    type: Literal["needs_input"] = "needs_input"
+
+
+class ErrorEvent(BaseModel):
+    """The streamed turn's end when it failed: the machine reason and a readable
+    message. The page shows the error state and the thread stays usable."""
+
+    type: Literal["error"] = "error"
+    reason: str
+    message: str
+
+
+ChatStreamEvent = Annotated[
+    StepEvent | ProgressEvent | AnswerEvent | NeedsInputEvent | ErrorEvent,
+    Field(discriminator="type"),
+]
+"""Every event a streamed turn may send, discriminated by ``type`` — the shape the
+generated ``web/src/api/schema.d.ts`` exposes to the page."""
