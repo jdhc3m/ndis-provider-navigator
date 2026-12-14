@@ -1,8 +1,11 @@
 """Shared fixtures: inline register rows in the real CSV format, catalogue rows copied from the
-real workbook (written to a small XLSX with the same sheet/column layout), seeded SQLite repos,
-a synthetic Maps export with crawled pages, and a local HTTP site for the fetcher."""
+real workbook (written to a small XLSX with the same sheet/column layout), seeded repos over
+the backend-selected ``engine`` fixture (SQLite by default, Postgres via
+``NDIS_TEST_DB_BACKEND``), a synthetic Maps export with crawled pages, and a local HTTP site
+for the fetcher."""
 
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -15,13 +18,18 @@ from typing import Any
 
 import openpyxl
 import pytest
+from sqlalchemy import Engine, text
+from sqlalchemy.engine import make_url
 
+from ndis.adapters.database import create_database_engine
 from ndis.adapters.sqlite_repository import (
+    Base,
     SqlAlchemyPostcodeCentroids,
     SqlAlchemyProviderRepository,
     SqlAlchemySupportItemRepository,
     create_sqlite_engine,
 )
+from ndis.api.dependencies import DATABASE_URL_ENV, DB_PATH_ENV
 from ndis.application.ask import INTENT_SYSTEM_PROMPT
 from ndis.application.chat import CONTEXTUALISE_SYSTEM_PROMPT
 from ndis.application.extraction import LlmRequest, LlmResult
@@ -176,8 +184,104 @@ def db_path(tmp_path: Path) -> Path:
     return tmp_path / "ndis.db"
 
 
+# --- Database backend (ticket 36) ------------------------------------------------------------
+
+TEST_DB_BACKEND_ENV = "NDIS_TEST_DB_BACKEND"
+TEST_POSTGRES_URL_ENV = "NDIS_TEST_POSTGRES_URL"
+DEFAULT_TEST_POSTGRES_URL = "postgresql://postgres:postgres@localhost:5432/postgres"
+POSTGRES_TEST_DB = "ndis_test"
+
+
+def _postgres_test_url() -> str:
+    """The admin URL from the environment pointing at the shared per-run test database."""
+    base = os.environ.get(TEST_POSTGRES_URL_ENV, "").strip() or DEFAULT_TEST_POSTGRES_URL
+    return make_url(base).set(database=POSTGRES_TEST_DB).render_as_string(hide_password=False)
+
+
+@pytest.fixture(scope="session")
+def db_backend() -> str:
+    """The database backend the repository fixtures run on: ``sqlite`` (default, fast)
+    or ``postgres`` (via ``NDIS_TEST_DB_BACKEND`` and a running Postgres, as the CI
+    ``postgres`` job does against its ``pgvector/pgvector:pg16`` service)."""
+    backend = os.environ.get(TEST_DB_BACKEND_ENV, "sqlite").strip().lower()
+    if backend not in ("sqlite", "postgres"):
+        pytest.fail(f"{TEST_DB_BACKEND_ENV} must be 'sqlite' or 'postgres', not {backend!r}")
+    return backend
+
+
+@pytest.fixture(scope="session")
+def postgres_admin(db_backend: str) -> Iterator[Engine | None]:
+    """Admin engine for the Postgres backend: recreates one shared ``ndis_test``
+    database per run — ``TEMPLATE template0`` with ``LC_COLLATE 'C'``, so string
+    ordering is byte-wise exactly like SQLite's BINARY collation — and drops it at
+    session end. Yields ``None`` on the SQLite backend."""
+    if db_backend != "postgres":
+        yield None
+        return
+    base = os.environ.get(TEST_POSTGRES_URL_ENV, "").strip() or DEFAULT_TEST_POSTGRES_URL
+    admin = create_database_engine(base).execution_options(isolation_level="AUTOCOMMIT")
+    with admin.connect() as connection:
+        connection.execute(text(f"DROP DATABASE IF EXISTS {POSTGRES_TEST_DB} WITH (FORCE)"))
+        connection.execute(
+            text(
+                f"CREATE DATABASE {POSTGRES_TEST_DB} TEMPLATE template0 "
+                "LC_COLLATE 'C' LC_CTYPE 'C' ENCODING 'UTF8'"
+            )
+        )
+    try:
+        yield admin
+    finally:
+        with admin.connect() as connection:
+            connection.execute(text(f"DROP DATABASE IF EXISTS {POSTGRES_TEST_DB} WITH (FORCE)"))
+        admin.dispose()
+
+
 @pytest.fixture
-def seeded_repository(db_path: Path) -> SqlAlchemyProviderRepository:
+def engine(db_backend: str, db_path: Path, postgres_admin: Engine | None) -> Iterator[Engine]:
+    """One engine to the per-test database on the selected backend. SQLite: a fresh
+    file under ``tmp_path``, as before this ticket. Postgres: the shared ``ndis_test``
+    database with its tables dropped and recreated here, so every test starts from an
+    empty schema exactly as the SQLite file did."""
+    if db_backend == "sqlite":
+        sqlite_engine = create_sqlite_engine(db_path)
+        yield sqlite_engine
+        sqlite_engine.dispose()
+        return
+    test_engine = create_database_engine(_postgres_test_url())
+    with test_engine.connect() as connection:
+        Base.metadata.drop_all(connection)
+        Base.metadata.create_all(connection)
+        connection.commit()
+    yield test_engine
+    test_engine.dispose()
+
+
+@pytest.fixture
+def database_env(
+    db_backend: str, engine: Engine, db_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Engine:
+    """The ``engine`` plus the composition-root env pointing at the same database:
+    ``NDIS_DB_PATH`` for SQLite, ``NDIS_DATABASE_URL`` for Postgres. The path is always
+    set so the per-path repository caches key identically for the tests and the app."""
+    monkeypatch.setenv(DB_PATH_ENV, str(db_path))
+    if db_backend == "postgres":
+        monkeypatch.setenv(DATABASE_URL_ENV, _postgres_test_url())
+    else:
+        monkeypatch.delenv(DATABASE_URL_ENV, raising=False)
+    return engine
+
+
+@pytest.fixture
+def seeded_repository(engine: Engine) -> SqlAlchemyProviderRepository:
+    repository = SqlAlchemyProviderRepository(engine)
+    repository.replace_all(SEED_PROVIDERS, SEED_OUTLETS)
+    return repository
+
+
+@pytest.fixture
+def seeded_sqlite_repository(db_path: Path) -> SqlAlchemyProviderRepository:
+    """The register seeded into a plain SQLite file — for the script tests, which hand a
+    database file path to ``scripts/`` code that stays SQLite-backed until ticket 39."""
     repository = SqlAlchemyProviderRepository(create_sqlite_engine(db_path))
     repository.replace_all(SEED_PROVIDERS, SEED_OUTLETS)
     return repository
@@ -291,8 +395,8 @@ SEED_CENTROIDS = [
 
 
 @pytest.fixture
-def seeded_centroids(db_path: Path) -> SqlAlchemyPostcodeCentroids:
-    repository = SqlAlchemyPostcodeCentroids(create_sqlite_engine(db_path))
+def seeded_centroids(engine: Engine) -> SqlAlchemyPostcodeCentroids:
+    repository = SqlAlchemyPostcodeCentroids(engine)
     repository.replace_all(SEED_CENTROIDS)
     return repository
 
@@ -513,8 +617,8 @@ SEED_SUPPORT_ITEMS = [
 
 
 @pytest.fixture
-def seeded_support_items(db_path: Path) -> SqlAlchemySupportItemRepository:
-    repository = SqlAlchemySupportItemRepository(create_sqlite_engine(db_path))
+def seeded_support_items(engine: Engine) -> SqlAlchemySupportItemRepository:
+    repository = SqlAlchemySupportItemRepository(engine)
     repository.replace_all(SEED_SUPPORT_ITEMS)
     return repository
 

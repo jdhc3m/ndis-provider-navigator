@@ -88,9 +88,9 @@ def test_parse_postcodes_persists_delivery_area_rows_only(
 
 
 def test_load_postcodes_persists_and_replaces(
-    postcodes_csv: Path, db_path: Path, caplog: pytest.LogCaptureFixture
+    postcodes_csv: Path, engine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    repository = SqlAlchemyPostcodeCentroids(create_sqlite_engine(db_path))
+    repository = SqlAlchemyPostcodeCentroids(engine)
     with caplog.at_level(logging.INFO):
         report = load_postcodes(postcodes_csv, repository)
     assert report.postcodes_persisted == 8
@@ -108,10 +108,10 @@ def test_load_postcodes_persists_and_replaces(
     assert sorted(repository.coordinates_for(["4000", "4002", "4101", "4870"])) == ["4000"]
 
 
-def test_load_postcodes_fills_the_locality_gazetteer(localities_csv: Path, db_path: Path) -> None:
+def test_load_postcodes_fills_the_locality_gazetteer(localities_csv: Path, engine) -> None:
     """The loaded gazetteer answers the resolver through the application port, and the
     PO-box and LVR rows with the same locality names are not in it."""
-    repository = SqlAlchemyPostcodeCentroids(create_sqlite_engine(db_path))
+    repository = SqlAlchemyPostcodeCentroids(engine)
     load_postcodes(localities_csv, repository)
     resolver = LocalityResolver(repository)
     resolved = resolver("South Bank", state="QLD")
@@ -128,12 +128,12 @@ def test_load_postcodes_fills_the_locality_gazetteer(localities_csv: Path, db_pa
     assert [(item.state, item.postcode) for item in brisbane] == [("QLD", "4000")]
 
 
-def test_load_postcodes_refuses_low_parse_ratio(tmp_path: Path, db_path: Path) -> None:
+def test_load_postcodes_refuses_low_parse_ratio(tmp_path: Path, engine) -> None:
     mostly_bad = write_postcodes(
         tmp_path / "bad.csv",
         [POSTCODE_ROWS[0], *["9,4002,BOXES,QLD,0,0" + "," * 44] * 3],
     )
-    repository = SqlAlchemyPostcodeCentroids(create_sqlite_engine(db_path))
+    repository = SqlAlchemyPostcodeCentroids(engine)
     with pytest.raises(PostcodesFormatError, match="25.0%"):
         load_postcodes(mostly_bad, repository)
     assert repository.coordinates_for(["4000"]) == {}

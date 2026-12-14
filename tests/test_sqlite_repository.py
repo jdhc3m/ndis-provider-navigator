@@ -1,12 +1,14 @@
-"""SQLAlchemy SQLite repositories: filters, pagination, exact money round-trip, full refresh,
-the links-to-register website join and the private-text/public-metadata page store."""
+"""SQLAlchemy repositories: filters, pagination, exact money round-trip, full refresh, the
+links-to-register website join and the private-text/public-metadata page store. These run on
+the backend-selected ``engine`` fixture — SQLite by default, Postgres under
+``NDIS_TEST_DB_BACKEND=postgres`` — so the dialect-neutral sweep is verified on both."""
 
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from sqlalchemy import inspect, text
+from sqlalchemy import Engine, String, inspect, text
 
 from ndis.adapters.sqlite_repository import (
     FilePageStore,
@@ -15,7 +17,6 @@ from ndis.adapters.sqlite_repository import (
     SqlAlchemyProviderRepository,
     SqlAlchemyProviderSiteSource,
     SqlAlchemySupportItemRepository,
-    create_sqlite_engine,
 )
 from ndis.application.providers import ProviderLocation, ProviderQuery
 from ndis.domain.entity_resolution import (
@@ -102,13 +103,13 @@ def test_pagination(seeded_repository: SqlAlchemyProviderRepository) -> None:
     assert seeded_repository.find(ProviderQuery(limit=2, offset=40)).items == ()
 
 
-def test_replace_all_is_a_full_refresh(db_path: Path) -> None:
-    repository = SqlAlchemyProviderRepository(create_sqlite_engine(db_path))
+def test_replace_all_is_a_full_refresh(engine: Engine) -> None:
+    repository = SqlAlchemyProviderRepository(engine)
     repository.replace_all(SEED_PROVIDERS, SEED_OUTLETS)
     repository.replace_all(SEED_PROVIDERS[:1], SEED_OUTLETS[:1])
     assert abns(repository, ProviderQuery()) == ["10000000001"]
     assert abns(repository, ProviderQuery(postcode="4000")) == []
-    reopened = SqlAlchemyProviderRepository(create_sqlite_engine(db_path))
+    reopened = SqlAlchemyProviderRepository(engine)
     assert reopened.find(ProviderQuery()).total == 1
 
 
@@ -133,8 +134,7 @@ def test_name_index_is_rebuilt_after_replace_all(
     assert seeded_repository.find_by_normalised_name("alpha therapy") == (SEED_PROVIDERS[0],)
 
 
-def test_provider_links_round_trip(db_path: Path) -> None:
-    engine = create_sqlite_engine(db_path)
+def test_provider_links_round_trip(engine: Engine) -> None:
     repository = SqlAlchemyProviderLinkRepository(engine)
     alpha = SEED_PROVIDERS[0]
     linked = ProviderLink(
@@ -155,7 +155,7 @@ def test_provider_links_round_trip(db_path: Path) -> None:
     repository.replace_all([linked, unmatched, ambiguous])
     assert repository.all() == (unmatched, linked, ambiguous)
     repository.replace_all([linked])
-    assert SqlAlchemyProviderLinkRepository(create_sqlite_engine(db_path)).all() == (linked,)
+    assert SqlAlchemyProviderLinkRepository(engine).all() == (linked,)
     with engine.connect() as connection:
         row = connection.execute(
             text(
@@ -179,9 +179,9 @@ def test_matched_locations_ignore_pagination_and_keep_name_order(
 
 
 def test_exact_coordinates_come_from_registered_links_only(
-    seeded_repository: SqlAlchemyProviderRepository, db_path: Path
+    seeded_repository: SqlAlchemyProviderRepository, engine: Engine
 ) -> None:
-    links = SqlAlchemyProviderLinkRepository(create_sqlite_engine(db_path))
+    links = SqlAlchemyProviderLinkRepository(engine)
     registered = EntityMatch(
         "p1", "10000000001", MatchStatus.REGISTERED, MatchStrategy.NAME, 0.9, "A"
     )
@@ -200,7 +200,7 @@ def test_exact_coordinates_come_from_registered_links_only(
             ProviderLink(make_place("p4", "Delta Revoked"), no_coords),
         ]
     )  # fmt: skip
-    with create_sqlite_engine(db_path).begin() as connection:
+    with engine.begin() as connection:
         connection.execute(
             text(
                 "UPDATE provider_links SET latitude = -27.46, longitude = 153.02 "
@@ -226,8 +226,8 @@ def test_find_by_abns_keeps_the_given_order_and_skips_unknown(
     assert seeded_repository.find_by_abns([]) == ()
 
 
-def test_postcode_centroids_round_trip_and_replace(db_path: Path) -> None:
-    repository = SqlAlchemyPostcodeCentroids(create_sqlite_engine(db_path))
+def test_postcode_centroids_round_trip_and_replace(engine: Engine) -> None:
+    repository = SqlAlchemyPostcodeCentroids(engine)
     repository.replace_all(SEED_CENTROIDS)
     found = repository.coordinates_for(["4101", "4101", "9999", "3000"])
     assert found == {
@@ -236,7 +236,7 @@ def test_postcode_centroids_round_trip_and_replace(db_path: Path) -> None:
     }
     repository.replace_all(SEED_CENTROIDS[:1])
     assert repository.coordinates_for(["4000", "4101"]) == {"4000": SEED_CENTROIDS[0].coordinates}
-    with create_sqlite_engine(db_path).connect() as connection:
+    with engine.connect() as connection:
         row = connection.execute(text("SELECT * FROM postcode_centroids")).one()
     assert tuple(row) == ("4000", -27.468448, 153.023002, 10)
 
@@ -257,18 +257,28 @@ def test_support_items_round_trip_exact_decimals(
 def test_support_item_prices_are_stored_as_text(
     seeded_support_items: SqlAlchemySupportItemRepository,
 ) -> None:
+    # The declared column is text on every dialect, so the exact decimal text survives
+    # storage (never coerced to floating point); the raw values read back verbatim.
+    columns = {
+        column["name"]: column["type"]
+        for column in inspect(seeded_support_items._engine).get_columns("support_items")
+    }
+    assert isinstance(columns["national"], String)
     with seeded_support_items._engine.connect() as connection:
         rows = connection.execute(
             text(
-                "SELECT item_number, national, typeof(national), remote, very_remote, end_date "
+                "SELECT item_number, national, remote, very_remote, end_date "
                 "FROM support_items ORDER BY item_number"
             )
         ).all()
-    assert [tuple(row) for row in rows] == [
-        ("01_002_0107_1_1", "82.57", "text", "115.60", "123.86", None),
-        ("01_003_0107_1_1", None, "null", None, None, None),
-        ("01_045_0115_1_1", "708.75", "text", "992.25", "1063.13", "2027-06-30"),
+    assert [tuple(row)[:4] for row in rows] == [
+        ("01_002_0107_1_1", "82.57", "115.60", "123.86"),
+        ("01_003_0107_1_1", None, None, None),
+        ("01_045_0115_1_1", "708.75", "992.25", "1063.13"),
     ]
+    # The end date round-trips as a date value on both dialects (the raw driver value is
+    # ISO text on SQLite, a date object on Postgres — ``str`` normalises both).
+    assert [row[4] and str(row[4]) for row in rows] == [None, None, "2027-06-30"]
 
 
 def test_support_item_all_items_lists_every_row_in_number_order(
@@ -282,21 +292,20 @@ def test_support_item_all_items_lists_every_row_in_number_order(
 
 
 def test_support_items_share_the_register_database(
-    seeded_repository: SqlAlchemyProviderRepository, db_path: Path
+    seeded_repository: SqlAlchemyProviderRepository, engine: Engine
 ) -> None:
     catalogue = SqlAlchemySupportItemRepository(seeded_repository._engine)
     catalogue.replace_all(SEED_SUPPORT_ITEMS)
     catalogue.replace_all(SEED_SUPPORT_ITEMS[:1])
     assert catalogue.get("01_045_0115_1_1") is None
-    reopened = SqlAlchemySupportItemRepository(create_sqlite_engine(db_path))
+    reopened = SqlAlchemySupportItemRepository(engine)
     assert reopened.get("01_002_0107_1_1") == SEED_SUPPORT_ITEMS[0]
     assert seeded_repository.find(ProviderQuery()).total == len(SEED_PROVIDERS)
 
 
 def test_provider_sites_join_links_to_the_register_website(
-    seeded_repository: SqlAlchemyProviderRepository, db_path: Path
+    seeded_repository: SqlAlchemyProviderRepository, engine: Engine
 ) -> None:
-    engine = create_sqlite_engine(db_path)
     alpha, beta = SEED_PROVIDERS[0], SEED_PROVIDERS[1]
     SqlAlchemyProviderLinkRepository(engine).replace_all(
         [
@@ -332,9 +341,8 @@ def test_provider_sites_join_links_to_the_register_website(
 
 
 def test_page_store_writes_text_privately_and_metadata_publicly(
-    db_path: Path, tmp_path: Path
+    engine: Engine, tmp_path: Path
 ) -> None:
-    engine = create_sqlite_engine(db_path)
     pages_dir = tmp_path / "data" / "private" / "pages"
     store = FilePageStore(engine, pages_dir)
     fetched_at = datetime(2026, 11, 7, 3, 49, 42, tzinfo=UTC)
@@ -359,10 +367,10 @@ def test_page_store_writes_text_privately_and_metadata_publicly(
     assert store.all() == (ok, failed)
     assert store.providers_with_ok_pages() == frozenset({"10000000001"})
     with engine.connect() as connection:
-        columns = {row[1] for row in connection.execute(text("PRAGMA table_info(page_meta)"))}
         rows = connection.execute(
             text("SELECT url, fetched_at, status, text_hash FROM page_meta ORDER BY url")
         ).all()
+    columns = {column["name"] for column in inspect(engine).get_columns("page_meta")}
     assert columns >= {"url", "fetched_at", "status", "text_hash"}
     assert "text" not in columns
     assert [tuple(row) for row in rows] == [
@@ -371,8 +379,8 @@ def test_page_store_writes_text_privately_and_metadata_publicly(
     ]
 
 
-def test_page_store_upserts_by_provider_and_url(db_path: Path, tmp_path: Path) -> None:
-    store = FilePageStore(create_sqlite_engine(db_path), tmp_path / "pages")
+def test_page_store_upserts_by_provider_and_url(engine: Engine, tmp_path: Path) -> None:
+    store = FilePageStore(engine, tmp_path / "pages")
     when = datetime(2026, 11, 9, tzinfo=UTC)
     first = PageMeta("https://alpha.example/", "k", when, FetchStatus.TIMEOUT, PageSource.LIVE)
     store.save(first, None)

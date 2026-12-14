@@ -18,7 +18,6 @@ from ndis.adapters.graphs.chat_graph import build_chat_graph
 from ndis.adapters.sqlite_repository import (
     SqlAlchemyProviderRepository,
     SqlAlchemySupportItemRepository,
-    create_sqlite_engine,
 )
 from ndis.api import dependencies
 from ndis.api.app import (
@@ -65,8 +64,7 @@ class FailingClient:
 
 
 @pytest.fixture
-def repos(tmp_path: Path) -> tuple[SqlAlchemyProviderRepository, SqlAlchemySupportItemRepository]:
-    engine = create_sqlite_engine(tmp_path / "ndis.db")
+def repos(engine) -> tuple[SqlAlchemyProviderRepository, SqlAlchemySupportItemRepository]:
     providers = SqlAlchemyProviderRepository(engine)
     providers.replace_all(SEED_PROVIDERS, [])
     catalogue = SqlAlchemySupportItemRepository(engine)
@@ -311,14 +309,12 @@ def test_an_upstream_model_failure_is_a_502(repos, monkeypatch: pytest.MonkeyPat
 
 
 def test_the_real_dependency_wiring_builds_the_chat_graph(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    database_env, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The composition root wires the chat graph over the repositories with the shared
     checkpointer, and the answer converter produces the API's own JSON shape."""
-    engine = create_sqlite_engine(tmp_path / "ndis.db")
-    repository = SqlAlchemyProviderRepository(engine)
+    repository = SqlAlchemyProviderRepository(database_env)
     repository.replace_all(SEED_PROVIDERS, [])
-    monkeypatch.setenv(dependencies.DB_PATH_ENV, str(tmp_path / "ndis.db"))
     monkeypatch.setenv(dependencies.EXTRACTION_DIR_ENV, str(tmp_path / "extraction"))
     monkeypatch.setenv(dependencies.PAGES_DIR_ENV, str(tmp_path / "pages"))
     monkeypatch.setenv(dependencies.RULE_INDEX_PATH_ENV, str(tmp_path / "absent-index.db"))

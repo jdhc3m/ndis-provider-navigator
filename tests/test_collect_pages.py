@@ -57,7 +57,7 @@ def run(maps: Path, db: Path, pages_dir: Path, *extra: str) -> int:
 def test_script_seeds_the_crawl_and_fetches_the_gap_live(
     tmp_path: Path,
     maps_export: Path,
-    seeded_repository: SqlAlchemyProviderRepository,
+    seeded_sqlite_repository: SqlAlchemyProviderRepository,
     db_path: Path,
     local_site: LocalSite,
     caplog: pytest.LogCaptureFixture,
@@ -106,7 +106,7 @@ def test_script_seeds_the_crawl_and_fetches_the_gap_live(
 def test_dry_run_writes_nothing_and_refresh_includes_cached(
     tmp_path: Path,
     maps_export: Path,
-    seeded_repository: SqlAlchemyProviderRepository,
+    seeded_sqlite_repository: SqlAlchemyProviderRepository,
     db_path: Path,
     local_site: LocalSite,
     caplog: pytest.LogCaptureFixture,

@@ -17,7 +17,6 @@ from ndis.adapters.graphs.chat_graph import build_chat_graph
 from ndis.adapters.sqlite_repository import (
     SqlAlchemyProviderRepository,
     SqlAlchemySupportItemRepository,
-    create_sqlite_engine,
 )
 from ndis.api.schemas import AskOut
 from ndis.application.ask import INTENT_SYSTEM_PROMPT, AskDeps, MissingIndexRuleAnswerer
@@ -105,8 +104,7 @@ def follow_up(graph, message: str, thread_id: str = "t1") -> dict[str, Any]:
 
 
 @pytest.fixture
-def repos(tmp_path: Path) -> tuple[SqlAlchemyProviderRepository, SqlAlchemySupportItemRepository]:
-    engine = create_sqlite_engine(tmp_path / "ndis.db")
+def repos(engine) -> tuple[SqlAlchemyProviderRepository, SqlAlchemySupportItemRepository]:
     providers = SqlAlchemyProviderRepository(engine)
     providers.replace_all(SEED_PROVIDERS, [])
     catalogue = SqlAlchemySupportItemRepository(engine)

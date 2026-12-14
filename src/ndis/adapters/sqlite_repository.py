@@ -1,8 +1,10 @@
-"""SQLAlchemy 2 / SQLite implementations of the ProviderRepository, SupportItemRepository,
-ProviderLinkRepository, ProviderSiteSource, PageStore and PostcodeCentroids ports; all share
-one metadata so a single ``data/ndis.db`` holds the register, the catalogue, the
-Maps-to-register links, the postcode centroids and the public-safe page metadata. Page
-text itself is written to files under the private pages directory, never to the database."""
+"""SQLAlchemy 2 implementations of the ProviderRepository, SupportItemRepository,
+ProviderLinkRepository, ProviderSiteSource, PageStore and PostcodeCentroids ports;
+dialect-neutral since ticket 36 (verified on SQLite and Postgres), all sharing one
+metadata so a single database — ``data/ndis.db`` in SQLite, ``NDIS_DATABASE_URL`` in
+Postgres — holds the register, the catalogue, the Maps-to-register links, the postcode
+centroids and the public-safe page metadata. Page text itself is written to files under
+the private pages directory, never to the database."""
 
 import json
 from collections.abc import Iterable, Mapping, Sequence

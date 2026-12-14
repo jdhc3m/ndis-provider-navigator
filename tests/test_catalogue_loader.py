@@ -14,7 +14,7 @@ from ndis.adapters.catalogue_xlsx import (
     load_catalogue,
     parse_catalogue,
 )
-from ndis.adapters.sqlite_repository import SqlAlchemySupportItemRepository, create_sqlite_engine
+from ndis.adapters.sqlite_repository import SqlAlchemySupportItemRepository
 from ndis.domain.entities import SupportItem
 from scripts.load_catalogue import main as load_catalogue_main
 from tests.conftest import CATALOGUE_HEADER, CURRENT_ROWS, LEGACY_ROWS, write_catalogue
@@ -88,19 +88,19 @@ def test_parse_catalogue_reports_counts_and_rejections(
     assert "Legacy Support Items=4" in report.summary()
 
 
-def test_load_catalogue_refuses_low_parse_ratio(tmp_path: Path, db_path: Path) -> None:
+def test_load_catalogue_refuses_low_parse_ratio(tmp_path: Path, engine) -> None:
     old_year = [dict(row, **{"Start date": 20250701}) for row in CURRENT_ROWS]
     path = write_catalogue(tmp_path / "old.xlsx", old_year, LEGACY_ROWS)
-    repository = SqlAlchemySupportItemRepository(create_sqlite_engine(db_path))
+    repository = SqlAlchemySupportItemRepository(engine)
     with pytest.raises(CatalogueFormatError, match="start_date_outside_financial_year"):
         load_catalogue(path, repository)
     assert repository.get("01_045_0115_1_1") is None
 
 
 def test_load_catalogue_persists_and_logs(
-    catalogue_xlsx: Path, db_path: Path, caplog: pytest.LogCaptureFixture
+    catalogue_xlsx: Path, engine, caplog: pytest.LogCaptureFixture
 ) -> None:
-    repository = SqlAlchemySupportItemRepository(create_sqlite_engine(db_path))
+    repository = SqlAlchemySupportItemRepository(engine)
     with caplog.at_level(logging.INFO, logger="ndis.adapters.catalogue_xlsx"):
         report = load_catalogue(catalogue_xlsx, repository)
     assert report.items_persisted == len(CURRENT_ROWS) + len(LEGACY_ROWS)
