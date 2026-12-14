@@ -130,7 +130,11 @@ default) moves the served database from the SQLite file to a `postgresql://` URL
 (psycopg 3, ticket 36). `NDIS_RULE_INDEX_URL` (empty default) moves the pricing-rule
 index from the sqlite-vec file to pgvector in that Postgres database (ticket 37) —
 the query-time embedding cache moves into the same database with it, while the
-build-time cache stays the local SQLite file.
+build-time cache stays the local SQLite file. A server deployment (`NDIS_SERVER`,
+ticket 40's cutover) reads Postgres only: it refuses to start without
+`NDIS_DATABASE_URL`, and the rule index and the query-time embedding cache follow the
+served database without `NDIS_RULE_INDEX_URL` — one URL (one fly secret) drives every
+database role.
 
 **Public data** (downloads land in git-ignored `data/public/`, databases in `data/`).
 Measured 2026-11-10 on a fresh clone: register fetch ≈ 4 min, register load ≈ 12 s,
@@ -182,6 +186,23 @@ extraction run has not been done — the measured results below are over ten lab
 uv run uvicorn ndis.api.app:app --port 8000     # API on :8000; register_snapshot_date from data/public/register.csv
 pnpm --dir web install
 pnpm --dir web build                            # once, then restart uvicorn — the page is served at /
+```
+
+**Serving from Postgres** (the 2026-12-14 cutover; SQLite stays the local/dev default
+above): point the app at a `postgresql://` URL with `NDIS_DATABASE_URL` and set
+`NDIS_SERVER=1` for a server deployment — the repositories, the pricing-rule index
+(pgvector), the query-time embedding cache and the chat checkpoints all follow that one
+URL, and startup refuses to run without it. `GET /meta` reports the backend as
+`database: "postgres"`. The one-off migration from the SQLite files is
+[docs/runbooks/migrate-to-cloud-sql.md](docs/runbooks/migrate-to-cloud-sql.md)
+(`scripts/migrate_sqlite_to_postgres.py`); the deployment plan is
+[docs/deploy.md](docs/deploy.md):
+
+```sh
+set -a; source ~/.config/ndis/.env; set +a
+export NDIS_DATABASE_URL=postgresql://user:pass@host:5432/ndis?sslmode=verify-full
+export NDIS_SERVER=1
+uv run uvicorn ndis.api.app:app --port 8000
 ```
 
 The page has two tabs: **Chat** (the default) holds a multi-turn conversation — the
@@ -315,9 +336,10 @@ Honest list; nothing here should be assumed from the demo:
   registered-Maps links); no fuzzy/vector name search for "something like".
 - Model routing — one configured model serves every step; no cheap/fast routing or
   fallback selection.
-- Chat memory survives a restart — multi-turn conversations are built (see
-  [above](#multi-turn-conversations)), but the server keeps every thread in its RAM on
-  purpose, so a restart loses them; durable memory is ticket 20.
+- Chat memory on the SQLite dev default — conversations are durable when the app is
+  served from Postgres (`chat_memory: "postgres"` in `GET /meta`), but the local/dev
+  default keeps every thread in the server's RAM on purpose, so a restart loses them
+  there; that is the documented dev-only trade-off.
 - Auth and rate limits — the API is unauthenticated and unthrottled; not for deployment.
 - PAPL version tracking — the rule index is built from PAPL 2025-26 v1.1; a new release
   means re-fetching and rebuilding by hand (`PRICING_PDF_URL` in

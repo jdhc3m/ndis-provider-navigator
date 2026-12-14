@@ -64,6 +64,7 @@ from ndis.config import (
     llm_model,
     research_ttl_days,
     rule_chunk_strategy,
+    rule_index_database_url,
     rule_index_path,
     rule_similarity_threshold,
     rule_top_k,
@@ -76,6 +77,8 @@ DEFAULT_DB_PATH = Path("data/ndis.db")
 # When set, the repositories are served from this SQLAlchemy URL (Postgres in the
 # migration epic) and NDIS_DB_PATH is ignored for the engine.
 DATABASE_URL_ENV = "NDIS_DATABASE_URL"
+# Set (truthy) on a server deployment: Postgres only, enforced at startup (ticket 40).
+SERVER_ENV = "NDIS_SERVER"
 REGISTER_CSV_ENV = "REGISTER_CSV_PATH"
 # Relative to the database file's directory: the register download lives in
 # ``data/public/`` next to ``data/ndis.db`` wherever ``NDIS_DB_PATH`` points.
@@ -215,7 +218,8 @@ def search_support_items_use_case(
 
 def rule_index_database_path() -> Path:
     """The sqlite-vec index file from ``RULE_INDEX_PATH``, defaulting to
-    ``data/rule_index.db``. Only meaningful while ``NDIS_RULE_INDEX_URL`` is unset."""
+    ``data/rule_index.db``. Only meaningful while no rule-index Postgres URL is
+    configured (see :func:`rule_index_on_postgres`)."""
     return Path(os.environ.get(RULE_INDEX_PATH_ENV) or rule_index_path())
 
 
@@ -230,14 +234,17 @@ def pgvector_rule_store_for(url: str) -> PgvectorRuleStore:
 
 
 def rule_index_on_postgres() -> str:
-    """The configured rule-index Postgres URL, or the empty string (SQLite default)."""
-    return os.environ.get(RULE_INDEX_URL_ENV, "").strip()
+    """The configured rule-index Postgres URL — ``NDIS_RULE_INDEX_URL``, or the served
+    database on a server deployment (ticket 40 cutover) — or the empty string (the
+    sqlite-vec default)."""
+    return rule_index_database_url()
 
 
 def rule_store() -> RuleVectorStore:
-    """The configured rule index: pgvector when ``NDIS_RULE_INDEX_URL`` is set (503
-    while its table holds no chunks), the sqlite-vec file otherwise (503 while the
-    file is missing)."""
+    """The configured rule index: pgvector when a rule-index Postgres URL is configured
+    (``NDIS_RULE_INDEX_URL``, or the served database on a server deployment — 503 while
+    its table holds no chunks), the sqlite-vec file otherwise (503 while the file is
+    missing)."""
     url = rule_index_on_postgres()
     if url:
         store = pgvector_rule_store_for(url)
@@ -268,8 +275,9 @@ def pgvector_embedding_cache_for(url: str) -> PgvectorEmbeddingCache:
 
 def rule_embedding_cache() -> EmbeddingCache | PgvectorEmbeddingCache:
     """The query-time embedding cache: a content-hash table in the rule index's
-    Postgres database when ``NDIS_RULE_INDEX_URL`` is set, the private SQLite file
-    otherwise. The build-time cache stays SQLite either way (documented split)."""
+    Postgres database when a rule-index Postgres URL is configured (see
+    :func:`rule_index_on_postgres`), the private SQLite file otherwise. The
+    build-time cache stays SQLite either way (documented split)."""
     url = rule_index_on_postgres()
     if url:
         return pgvector_embedding_cache_for(url)

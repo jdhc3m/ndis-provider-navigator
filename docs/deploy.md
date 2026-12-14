@@ -7,8 +7,9 @@ ticket was deleted because Fly provides TLS certificates for `*.fly.dev`.
 ## Locked decisions
 
 - **Platform:** Fly.io (cheap-VPS path was the fallback; the single-process
-  + SQLite + in-RAM-chat architecture fits Fly's one-machine-with-volume
-  model exactly, and rollback makes the demo narrative).
+  architecture fits Fly's one-machine-with-volume model exactly, and rollback
+  makes the demo narrative). The data layer moved to Cloud SQL Postgres in the
+  2026-12-14 migration epic — cutover ticket 40; see Architecture below.
 - **Audience:** fully public — Epic B tickets are launch blockers, not
   follow-ups.
 - **Domain:** `*.fly.dev` for launch; a custom domain is a ~30-minute
@@ -26,30 +27,33 @@ ticket was deleted because Fly provides TLS certificates for `*.fly.dev`.
 ## Architecture on Fly
 
 One machine (`shared-cpu-1x`, 512MB, region `syd`), one persistent volume
-(`ndis_data` at `/data`) holding the SQLite databases, the register CSV and
-the page-text/extraction artifacts. `uvicorn` runs a single worker: the
-chat threads live in RAM and SQLite forbids multi-writer scale-out — this
-is a feature of the design, disclosed via `GET /meta`. Deploys and
-`suspend` restarts lose conversations; that is the documented behaviour.
+(`ndis_data` at `/data`) holding the register CSV and the page-text/extraction
+artifacts, and one database: Cloud SQL Postgres 16 + pgvector (the 2026-12-14
+migration epic; cutover ticket 40). `uvicorn` runs a single worker; conversations
+live in the Postgres checkpointer and survive restarts, disclosed via `GET /meta`
+(`chat_memory: "postgres"`, `database: "postgres"`). The machine is stateless for
+data: a deploy or `suspend` loses nothing but the LLM caches on the volume.
 
-Runtime file layout on the volume mirrors the repo layout:
+After the cutover, `fly.toml` sets only `NDIS_SERVER=1` and the file-artifact
+paths; the volume layout is:
 
 ```
-/data/ndis.db                      (register + catalogue + postcodes + extraction claims)
-/data/rule_index.db                (sqlite-vec pricing-rule chunks; pgvector in Postgres
-                                    replaces this when NDIS_RULE_INDEX_URL is set)
 /data/public/register.csv          (register snapshot date source)
 /data/private/pages/               (page text; verbatim quote re-verification reads it live)
 /data/private/extraction/          (per-provider extraction cache)
-/data/private/embedding_cache.db   (content-hash-keyed embedding cache — build time; the
-                                    query-time cache lives in Postgres with the pgvector index)
-/data/private/maps_brisbane.db     (geo ranking, read-only)
 ```
 
-Env wiring (`fly.toml`): `NDIS_DB_PATH`, `RULE_INDEX_PATH`,
-`REGISTER_CSV_PATH`, `EMBEDDING_CACHE_PATH`, `EXTRACTION_DIR`, `PAGES_DIR`.
-Secrets (`fly secrets`): `LLM_BASE_URL`, `LLM_MODEL`, `EMBED_MODEL`,
-`LLM_API_KEY`, optional Langfuse keys. Never in git, never in `fly.toml`.
+The databases all live behind one URL — the `NDIS_DATABASE_URL` fly secret
+(SSL, `?sslmode=verify-full`), pointing at Cloud SQL: the application tables,
+the pgvector rule index + query-time embedding cache, and the LangGraph chat
+checkpoints. The SQLite files (`ndis.db`, `rule_index.db`,
+`embedding_cache.db`, the Maps export) stay the local/dev fallback on a
+checkout; nothing database-shaped ships to the volume any more.
+
+Env wiring (`fly.toml`): `NDIS_SERVER`, `REGISTER_CSV_PATH`, `EXTRACTION_DIR`,
+`PAGES_DIR`. Secrets (`fly secrets`): `NDIS_DATABASE_URL`, `LLM_BASE_URL`,
+`LLM_MODEL`, `EMBED_MODEL`, `LLM_API_KEY`, optional Langfuse keys. Never in
+git, never in `fly.toml`.
 
 ## Tickets
 
@@ -83,10 +87,16 @@ Secrets (`fly secrets`): `LLM_BASE_URL`, `LLM_MODEL`, `EMBED_MODEL`,
 brew install flyctl && fly auth login
 fly launch --no-deploy --region syd            # from the repo root, picks up fly.toml
 fly volumes create ndis_data --size 3 --region syd
+fly secrets set NDIS_DATABASE_URL='postgresql://...?sslmode=verify-full'  # after docs/runbooks/migrate-to-cloud-sql.md
 fly secrets set LLM_BASE_URL=... LLM_MODEL=... EMBED_MODEL=... LLM_API_KEY=...
-scripts/push_data_to_fly.sh                    # ticket 26 deliverable
+scripts/push_data_to_fly.sh                    # ticket 26 deliverable: register.csv, pages/, extraction/ only
 fly deploy
 ```
+
+`NDIS_DATABASE_URL` is the single database credential since the cutover
+(ticket 40): the app refuses to start without it (`NDIS_SERVER=1`), and the
+rule index, query-time embedding cache and chat checkpoints follow the same
+database — no SQLite files on the volume.
 
 Deploy-time facts to keep honest in the demo clip: build+release is
 minutes; *machine swap* is seconds. Claim "deploy ~60–90s, rollback <15s",

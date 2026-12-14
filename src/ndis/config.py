@@ -84,16 +84,29 @@ def rule_chunk_strategy() -> str:
 
 
 def rule_index_path() -> Path:
-    """The sqlite-vec index file the API reads."""
+    """The sqlite-vec index file the API reads (the local/dev default)."""
     return Path(os.environ.get("RULE_INDEX_PATH", "").strip() or "data/rule_index.db")
 
 
+def server_mode() -> bool:
+    """True when the process is a server deployment (``NDIS_SERVER`` truthy): a
+    server reads Postgres only, so startup refuses to run without
+    ``NDIS_DATABASE_URL``. Unset — the default — keeps the local/dev SQLite paths."""
+    return os.environ.get("NDIS_SERVER", "").strip().lower() in {"1", "true", "yes"}
+
+
 def rule_index_database_url() -> str:
-    """Postgres URL serving the rule index and the query-time embedding cache
-    (``NDIS_RULE_INDEX_URL``). Empty — the default — keeps the sqlite-vec file from
-    :func:`rule_index_path` and the private SQLite embedding cache until the ticket 40
-    cutover; a ``postgresql://`` URL serves them from pgvector in that database."""
-    return os.environ.get("NDIS_RULE_INDEX_URL", "").strip()
+    """Postgres URL serving the rule index and the query-time embedding cache:
+    ``NDIS_RULE_INDEX_URL`` when set, otherwise — on a server deployment, per the
+    2026-12-14 cutover — the served database (``NDIS_DATABASE_URL``), so one fly
+    secret drives every database role. Empty otherwise keeps the sqlite-vec file
+    from :func:`rule_index_path` and the private SQLite embedding cache (the
+    documented local/dev fallback; a ``postgresql://`` URL serves them from
+    pgvector in that database)."""
+    explicit = os.environ.get("NDIS_RULE_INDEX_URL", "").strip()
+    if explicit:
+        return explicit
+    return database_url() if server_mode() else ""
 
 
 def rule_top_k() -> int:

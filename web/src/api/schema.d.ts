@@ -186,7 +186,8 @@ export interface paths {
         /**
          * Meta
          * @description The facts the page labels itself with: model ids and data snapshots from the
-         *     configuration and the filesystem, never from the front end's code.
+         *     configuration and the filesystem, the served database backend, never from the
+         *     front end's code.
          */
         get: operations["meta_meta_get"];
         put?: never;
@@ -704,13 +705,15 @@ export interface components {
          * MetaOut
          * @description What the page needs to label itself truthfully: the configured model ids (empty
          *     strings when unset), the data snapshots and sources, the tracing status, and where
-         *     the chat keeps its memory. Nothing here is hard-coded in the front end.
+         *     the data lives. Nothing here is hard-coded in the front end.
          */
         MetaOut: {
             /** Catalogue Title */
             catalogue_title: string;
             /** Chat Memory */
             chat_memory: string;
+            /** Database */
+            database: string;
             /** Embed Model */
             embed_model: string;
             /** Financial Year */

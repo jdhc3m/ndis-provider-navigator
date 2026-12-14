@@ -2,10 +2,13 @@ app = "ndis-navigator"
 primary_region = "syd"
 
 [env]
-  NDIS_DB_PATH = "/data/ndis.db"
+  # Server deployment (ticket 40 cutover): Postgres only. NDIS_DATABASE_URL and the
+  # LLM/tracing credentials are fly secrets, never set here. The volume keeps the
+  # file artifacts (register CSV, page text, extraction cache); the databases —
+  # application tables, pgvector rule index, query-time embedding cache, chat
+  # checkpoints — all live behind NDIS_DATABASE_URL.
+  NDIS_SERVER = "1"
   REGISTER_CSV_PATH = "/data/public/register.csv"
-  RULE_INDEX_PATH = "/data/rule_index.db"
-  EMBEDDING_CACHE_PATH = "/data/private/embedding_cache.db"
   EXTRACTION_DIR = "/data/private/extraction"
   PAGES_DIR = "/data/private/pages"
 
