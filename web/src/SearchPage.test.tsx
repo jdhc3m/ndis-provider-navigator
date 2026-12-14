@@ -30,6 +30,8 @@ function fakeClient(overrides: Partial<NavigatorApi> = {}): NavigatorApi {
     chat: vi.fn(() => Promise.resolve(REPLY_1)),
     resumeChat: vi.fn(() => Promise.resolve(REPLY_1)),
     getThread: vi.fn(() => Promise.resolve(THREAD)),
+    chatStream: vi.fn(() => Promise.resolve()),
+    resumeChatStream: vi.fn(() => Promise.resolve()),
     ...overrides,
   }
 }

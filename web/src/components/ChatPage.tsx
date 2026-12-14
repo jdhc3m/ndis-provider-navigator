@@ -2,12 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 import {
   ApiError,
+  type AnswerEvent,
   type ChatOptionOut,
   type ChatOut,
+  type ChatStreamHandlers,
   type ChatTurnOut,
+  type ErrorEvent,
   type MetaOut,
   type NavigatorApi,
+  type NeedsInputEvent,
   type PendingOut,
+  replyFromEvent,
+  type StepEvent,
 } from '../api/client'
 import { CHAT_EXAMPLE_QUESTIONS } from '../examples'
 import { AnswerResult } from './AnswerResult'
@@ -51,10 +57,6 @@ function threadNotFound(error: unknown): boolean {
   return error instanceof ApiError && error.reason === 'thread_not_found'
 }
 
-function threadFull(error: unknown): boolean {
-  return error instanceof ApiError && error.reason === 'thread_full'
-}
-
 /** One stored turn from an answered reply: the answer is required, and the standalone
  * question always names the message it was understood as. */
 function turnFromReply(message: string, reply: ChatOut): ChatTurnOut | null {
@@ -76,6 +78,15 @@ function prefersReducedMotion(): boolean {
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches
   )
+}
+
+/** One line in the live progress list while a turn streams: a finished graph step (its
+ * node name and the short summary the answer itself will record) or a custom progress
+ * note. Display-only — the answer event is what the page trusts. */
+interface LiveStep {
+  key: string
+  node: string
+  summary: string
 }
 
 type RestoreState =
@@ -107,6 +118,9 @@ export function ChatPage({ client, meta }: ChatPageProps) {
   const [notKept, setNotKept] = useState(false)
   const [threadFullError, setThreadFullError] = useState<ApiError | null>(null)
   const [restoreAttempt, setRestoreAttempt] = useState(0)
+  // The steps the running turn has finished, shown live in the reply area and cleared on
+  // the terminal event (when the answer's own "How this answer was built" takes over).
+  const [liveSteps, setLiveSteps] = useState<LiveStep[]>([])
   const composerRef = useRef<HTMLTextAreaElement | null>(null)
   const logEndRef = useRef<HTMLDivElement | null>(null)
   // Bumped whenever the conversation is abandoned ("New chat", a lost thread): any
@@ -127,6 +141,7 @@ export function ChatPage({ client, meta }: ChatPageProps) {
     setResumeFailure(null)
     setFailed(null)
     setThreadFullError(null)
+    setLiveSteps([])
     setNotKept(notKeptNotice)
     setDraft('')
     clearStoredThreadId()
@@ -174,6 +189,75 @@ export function ChatPage({ client, meta }: ChatPageProps) {
     // `send`, never through this effect.
   }, [client, initialThreadId, restoreAttempt, startFresh])
 
+  const appendStep = useCallback((generation: number, node: string, summary: string) => {
+    if (generationRef.current !== generation) {
+      return
+    }
+    setLiveSteps((previous) => [...previous, { key: `${previous.length}`, node, summary }])
+  }, [])
+
+  /** A terminal `error` event: the run failed but the server answered, so show the same
+   * notices the plain endpoint's HTTP errors drive. */
+  const handleStreamError = useCallback(
+    (message: string, generation: number, error: ErrorEvent) => {
+      if (generationRef.current !== generation) {
+        return
+      }
+      setPending(null)
+      setLiveSteps([])
+      if (error.reason === 'thread_not_found') {
+        startFresh(true)
+      } else if (error.reason === 'thread_full') {
+        setThreadFullError(new ApiError(409, { reason: error.reason, message: error.message }))
+      } else {
+        setFailed({ message, error: new ApiError(502, error.message) })
+      }
+      setDraft(message)
+      composerRef.current?.focus()
+    },
+    [startFresh],
+  )
+
+  /** A broken stream (the connection died before any terminal event): fetch the thread
+   * once and show what the server saved, or the error state when there is nothing. */
+  const recoverBrokenStream = useCallback(
+    async (message: string, threadId: string | null, generation: number, error: unknown) => {
+      if (generationRef.current !== generation) {
+        return
+      }
+      setPending(null)
+      setLiveSteps([])
+      if (threadId === null) {
+        setFailed({ message, error })
+        setDraft(message)
+        composerRef.current?.focus()
+        return
+      }
+      try {
+        const thread = await client.getThread(threadId)
+        if (generationRef.current !== generation) {
+          return
+        }
+        setTurns(thread.turns)
+        setPendingQuestion(thread.pending ?? null)
+        setAskedMessage(null)
+        composerRef.current?.focus()
+      } catch (fetchError) {
+        if (generationRef.current !== generation) {
+          return
+        }
+        if (threadNotFound(fetchError)) {
+          startFresh(true)
+        } else {
+          setFailed({ message, error: fetchError })
+        }
+        setDraft(message)
+        composerRef.current?.focus()
+      }
+    },
+    [client, startFresh],
+  )
+
   const send = useCallback(
     (text: string) => {
       const message = text.trim()
@@ -195,49 +279,59 @@ export function ChatPage({ client, meta }: ChatPageProps) {
       setPendingQuestion(null)
       setAskedMessage(null)
       setResumeFailure(null)
-      client.chat(message, threadId).then(
-        (reply) => {
+      setLiveSteps([])
+      const handlers: ChatStreamHandlers = {
+        onStep: (step: StepEvent) => {
+          appendStep(generation, step.node, step.summary)
+        },
+        onProgress: (progress) => {
+          appendStep(generation, '', progress.message)
+        },
+        onNeedsInput: (reply: NeedsInputEvent) => {
+          if (generationRef.current !== generation) {
+            return
+          }
+          // The turn stopped to ask which place the user meant: the question shows under
+          // the message, and nothing is stored until it is answered.
+          setThreadId(reply.thread_id)
+          writeStoredThreadId(reply.thread_id)
+          setPendingQuestion(replyFromEvent(reply).pending)
+          setAskedMessage(message)
+          setPending(null)
+          setLiveSteps([])
+          composerRef.current?.focus()
+        },
+        onAnswer: (reply: AnswerEvent) => {
           if (generationRef.current !== generation) {
             return
           }
           setThreadId(reply.thread_id)
           writeStoredThreadId(reply.thread_id)
-          if (reply.status === 'needs_input' && reply.pending !== null) {
-            // The turn stopped to ask which place the user meant: the question shows
-            // under the message, and nothing is stored until it is answered.
-            setPendingQuestion(reply.pending)
-            setAskedMessage(message)
-          } else {
-            const turn = turnFromReply(message, reply)
-            if (turn !== null) {
-              setTurns((previous) => [...previous, turn])
-            }
+          const turn = turnFromReply(message, replyFromEvent(reply))
+          if (turn !== null) {
+            setTurns((previous) => [...previous, turn])
           }
           setPending(null)
+          setLiveSteps([])
           composerRef.current?.focus()
         },
-        (error: unknown) => {
-          if (generationRef.current !== generation) {
-            return
-          }
-          setPending(null)
-          if (threadNotFound(error)) {
-            // The server lost the conversation between turns: show the notice, clear the
-            // thread, and keep the message so the user can send it into a fresh one.
-            startFresh(true)
-            setDraft(message)
-          } else if (threadFull(error)) {
-            setThreadFullError(error instanceof ApiError ? error : null)
-            setDraft(message)
-          } else {
-            setFailed({ message, error })
-            setDraft(message)
-          }
-          composerRef.current?.focus()
+        onError: (error: ErrorEvent) => {
+          handleStreamError(message, generation, error)
         },
-      )
+      }
+      client.chatStream(message, threadId, handlers).catch((error: unknown) => {
+        void recoverBrokenStream(message, threadId, generation, error)
+      })
     },
-    [client, pending, startFresh, threadFullError, threadId],
+    [
+      appendStep,
+      client,
+      handleStreamError,
+      pending,
+      recoverBrokenStream,
+      threadFullError,
+      threadId,
+    ],
   )
 
   const chooseOption = useCallback(
@@ -248,43 +342,70 @@ export function ChatPage({ client, meta }: ChatPageProps) {
       const generation = generationRef.current
       setResuming(option.id)
       setResumeFailure(null)
-      client.resumeChat(threadId, option.id).then(
-        (reply) => {
+      setLiveSteps([])
+      const handlers: ChatStreamHandlers = {
+        onStep: (step: StepEvent) => {
+          appendStep(generation, step.node, step.summary)
+        },
+        onProgress: (progress) => {
+          appendStep(generation, '', progress.message)
+        },
+        onNeedsInput: (reply: NeedsInputEvent) => {
+          if (generationRef.current !== generation) {
+            return
+          }
+          // The answer named none of the options: the same question, asked again with the
+          // reason, and the buttons still there.
+          setResuming(null)
+          setPendingQuestion(replyFromEvent(reply).pending)
+          setAskedMessage(null)
+          setLiveSteps([])
+          composerRef.current?.focus()
+        },
+        onAnswer: (reply: AnswerEvent) => {
           if (generationRef.current !== generation) {
             return
           }
           setResuming(null)
           setPendingQuestion(null)
           setAskedMessage(null)
-          if (reply.status === 'needs_input' && reply.pending !== null) {
-            // The answer named none of the options: the same question, asked again with
-            // the reason, and the buttons still there.
-            setPendingQuestion(reply.pending)
-          } else {
-            const turn = turnFromReply(option.label, reply)
-            if (turn !== null) {
-              // The chosen option reads as the user's message; the same turn continues
-              // below it with the answer.
-              setTurns((previous) => [...previous, turn])
-            }
+          // The chosen option reads as the user's message; the same turn continues below
+          // it with the answer.
+          const turn = turnFromReply(option.label, replyFromEvent(reply))
+          if (turn !== null) {
+            setTurns((previous) => [...previous, turn])
           }
+          setLiveSteps([])
           composerRef.current?.focus()
         },
-        (error: unknown) => {
+        onError: (error: ErrorEvent) => {
           if (generationRef.current !== generation) {
             return
           }
           setResuming(null)
-          setResumeFailure({ option, error })
+          setLiveSteps([])
+          setResumeFailure({ option, error: new ApiError(502, error.message) })
         },
-      )
+      }
+      client.resumeChatStream(threadId, option.id, handlers).catch((error: unknown) => {
+        if (generationRef.current !== generation) {
+          return
+        }
+        setResuming(null)
+        setLiveSteps([])
+        setResumeFailure({ option, error })
+      })
     },
-    [client, pendingQuestion, resuming, threadId],
+    [appendStep, client, pendingQuestion, resuming, threadId],
   )
 
   useEffect(() => {
     const hasContent =
-      turns.length > 0 || pending !== null || failed !== null || pendingQuestion !== null
+      turns.length > 0 ||
+      pending !== null ||
+      failed !== null ||
+      pendingQuestion !== null ||
+      liveSteps.length > 0
     if (!hasContent) {
       return
     }
@@ -296,7 +417,7 @@ export function ChatPage({ client, meta }: ChatPageProps) {
       behavior: prefersReducedMotion() ? 'auto' : 'smooth',
       block: 'end',
     })
-  }, [turns.length, pending, failed, pendingQuestion, askedMessage])
+  }, [turns.length, pending, failed, pendingQuestion, askedMessage, liveSteps.length])
 
   const restoring = restore.status === 'restoring'
   const emptyConversation =
@@ -400,7 +521,10 @@ export function ChatPage({ client, meta }: ChatPageProps) {
             ))}
           </ol>
         )}
-        {pending !== null && <PendingTurn message={pending} />}
+        {pending !== null && <PendingTurn message={pending} steps={liveSteps} />}
+        {pending === null && resuming !== null && pendingQuestion !== null && (
+          <ResumeTurn steps={liveSteps} />
+        )}
         {askedMessage !== null && pendingQuestion !== null && (
           <UserMessage message={askedMessage} />
         )}
@@ -483,22 +607,59 @@ function UserMessage({ message }: { message: string }) {
   )
 }
 
-function PendingTurn({ message }: { message: string }) {
+function PendingTurn({ message, steps }: { message: string; steps: LiveStep[] }) {
   return (
     <div className="flex flex-col gap-4">
       <UserMessage message={message} />
       <div
         role="status"
         aria-busy="true"
-        className="rounded-lg border border-border bg-card p-5 text-sm"
+        aria-label="Working on your reply"
+        className="flex flex-col gap-3 rounded-lg border border-border bg-card p-5 text-sm"
       >
         <p className="text-base font-bold text-primary">Working on your reply…</p>
         <p className="text-muted-foreground">
           A follow-up is rewritten with the conversation&apos;s context first, then the same
           deterministic pipeline as the search page runs. This can take several seconds.
         </p>
+        <LiveSteps steps={steps} />
       </div>
     </div>
+  )
+}
+
+function ResumeTurn({ steps }: { steps: LiveStep[] }) {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="Working on your reply"
+      className="flex flex-col gap-3 rounded-lg border border-border bg-card p-5 text-sm"
+    >
+      <p className="text-base font-bold text-primary">Working on your reply…</p>
+      <LiveSteps steps={steps} />
+    </div>
+  )
+}
+
+function LiveSteps({ steps }: { steps: LiveStep[] }) {
+  if (steps.length === 0) {
+    return null
+  }
+  return (
+    <ol className="flex flex-col gap-1">
+      {steps.map((step) => (
+        <li key={step.key} className="flex items-baseline gap-2">
+          <span aria-hidden="true" className="text-accent">
+            •
+          </span>
+          {step.node !== '' && (
+            <span className="font-mono text-xs font-bold text-primary">{step.node}</span>
+          )}
+          <span className="text-foreground">{step.summary}</span>
+        </li>
+      ))}
+    </ol>
   )
 }
 

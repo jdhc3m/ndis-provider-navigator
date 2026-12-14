@@ -3,7 +3,13 @@
  * endpoint. Only reachable when `VITE_MOCK_API=1` at build time (see `src/api/index.ts`);
  * a normal production build never includes this module.
  */
-import { ApiError, type ChatOut, type ChatTurnOut, type NavigatorApi } from './client'
+import {
+  ApiError,
+  type ChatOut,
+  type ChatStreamHandlers,
+  type ChatTurnOut,
+  type NavigatorApi,
+} from './client'
 import {
   AMBIGUOUS,
   AMBIGUOUS_MESSAGE,
@@ -79,6 +85,19 @@ const NOTHING_PENDING_DETAIL = {
   message: 'this conversation is not waiting for an answer',
 } as const
 
+/** A mock reply as the streamed events the page handles: its steps first, then the
+ * terminal answer or pending question (the fixtures always carry a full reply). */
+function emitReply(reply: ChatOut, handlers: ChatStreamHandlers): void {
+  for (const step of reply.answer?.steps ?? []) {
+    handlers.onStep({ type: 'step', node: step.kind, summary: step.output_summary, ms: step.ms })
+  }
+  if (reply.status === 'needs_input' && reply.pending !== null) {
+    handlers.onNeedsInput({ ...reply, type: 'needs_input' })
+    return
+  }
+  handlers.onAnswer({ ...reply, type: 'answer' })
+}
+
 let mockThreadCounter = 0
 
 export function createMockClient(scenario: MockScenario): NavigatorApi {
@@ -92,7 +111,7 @@ export function createMockClient(scenario: MockScenario): NavigatorApi {
   // The threads of the pausing scenario that were already answered, with the option
   // that answered them, so a reload restores the completed turn.
   const paused = new Map<string, ChatTurnOut>()
-  return {
+  const api: Omit<NavigatorApi, 'chatStream' | 'resumeChatStream'> = {
     meta: () => Promise.resolve(META),
     ask: (question: string) => {
       switch (scenario) {
@@ -188,6 +207,15 @@ export function createMockClient(scenario: MockScenario): NavigatorApi {
       }
       const turns = threads.get(threadId) ?? []
       return Promise.resolve({ thread_id: threadId, turns, pending: null })
+    },
+  }
+  return {
+    ...api,
+    chatStream: async (message, threadId, handlers) => {
+      emitReply(await api.chat(message, threadId), handlers)
+    },
+    resumeChatStream: async (threadId, optionId, handlers) => {
+      emitReply(await api.resumeChat(threadId, optionId), handlers)
     },
   }
 }

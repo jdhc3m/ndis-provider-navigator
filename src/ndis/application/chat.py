@@ -246,6 +246,17 @@ def locality_choice_of(value: object, resolution: LocalityResolution) -> Localit
     return locality_by_option_id(value, resolution.candidates)
 
 
+def pending_question_of(interrupts: Sequence[object]) -> Mapping[str, Any] | None:
+    """The pending-question payload a run's interrupts carry, or ``None``: the dict the
+    graph handed over when it paused, when it is one of this use case's questions. A
+    plain mapping in, a plain mapping out — the API validates it into its own shape."""
+    for item in interrupts:
+        value = getattr(item, "value", None)
+        if isinstance(value, Mapping) and value.get("kind") == PENDING_KIND_CHOOSE_LOCALITY:
+            return value
+    return None
+
+
 def thread_turns(state: Mapping[str, Any]) -> list[ChatTurn]:
     """The turns a persisted conversation state holds (empty for a new thread)."""
     return list(state.get("turns") or ())

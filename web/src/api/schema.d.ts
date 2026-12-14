@@ -74,6 +74,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/chat/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Chat Stream
+         * @description Answer one message as Server-Sent Events: each finished graph step as a ``step``
+         *     event, then the same reply ``POST /chat`` returns as the terminal ``answer`` or
+         *     ``needs_input`` event — or one ``error`` event when the run fails. The turn runs under
+         *     the same chat lock as the plain endpoint, so the cap check and the run stay atomic.
+         */
+        post: operations["chat_stream_chat_stream_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chat/{thread_id}": {
         parameters: {
             query?: never;
@@ -123,6 +146,29 @@ export interface paths {
          *     pending and is refused.
          */
         post: operations["chat_resume_chat__thread_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chat/{thread_id}/resume/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Chat Resume Stream
+         * @description Finish a paused turn as Server-Sent Events, re-entering the same way the plain
+         *     resume does (``Command(resume=...)`` on the same checkpoint). Its nothing-pending check
+         *     runs under the same lock as the run, inside the worker, so the check and the run are
+         *     one atomic step exactly as on the plain endpoint.
+         */
+        post: operations["chat_resume_stream_chat__thread_id__resume_stream_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -229,6 +275,36 @@ export interface components {
             state: string | null;
             /** Suburb */
             suburb: string | null;
+        };
+        /**
+         * AnswerEvent
+         * @description The streamed turn's end when it answered: the exact payload ``POST /chat`` returns,
+         *     tagged so the page can tell the terminal event apart.
+         */
+        AnswerEvent: {
+            answer?: components["schemas"]["AskOut"] | null;
+            pending?: components["schemas"]["PendingOut"] | null;
+            /** Rewrite Reason */
+            rewrite_reason?: string | null;
+            /**
+             * Rewritten
+             * @default false
+             */
+            rewritten: boolean;
+            /** Standalone Question */
+            standalone_question?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "answered" | "needs_input";
+            /** Thread Id */
+            thread_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "answer";
         };
         /**
          * AskIn
@@ -485,6 +561,22 @@ export interface components {
              */
             source: "exact" | "postcode_centroid";
         };
+        /**
+         * ErrorEvent
+         * @description The streamed turn's end when it failed: the machine reason and a readable
+         *     message. The page shows the error state and the thread stays usable.
+         */
+        ErrorEvent: {
+            /** Message */
+            message: string;
+            /** Reason */
+            reason: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "error";
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -555,6 +647,36 @@ export interface components {
             tracing: components["schemas"]["TracingOut"];
         };
         /**
+         * NeedsInputEvent
+         * @description The streamed turn's end when it paused: the ticket-18 pending question, in the same
+         *     payload ``POST /chat`` returns for a paused turn, tagged as the terminal event.
+         */
+        NeedsInputEvent: {
+            answer?: components["schemas"]["AskOut"] | null;
+            pending?: components["schemas"]["PendingOut"] | null;
+            /** Rewrite Reason */
+            rewrite_reason?: string | null;
+            /**
+             * Rewritten
+             * @default false
+             */
+            rewritten: boolean;
+            /** Standalone Question */
+            standalone_question?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "answered" | "needs_input";
+            /** Thread Id */
+            thread_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "needs_input";
+        };
+        /**
          * PendingOut
          * @description The question a paused turn is waiting on: which place the user meant, with one
          *     option per candidate. ``reason`` is set when the last resume answer named none of
@@ -614,6 +736,19 @@ export interface components {
             remote: string | null;
             /** Very Remote */
             very_remote: string | null;
+        };
+        /**
+         * ProgressEvent
+         * @description A custom progress note a node sent mid-run through ``get_stream_writer()``.
+         */
+        ProgressEvent: {
+            /** Message */
+            message: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "progress";
         };
         /** ProviderOut */
         ProviderOut: {
@@ -727,6 +862,24 @@ export interface components {
             state: string | null;
             /** Total */
             total: number;
+        };
+        /**
+         * StepEvent
+         * @description One graph node finishing: its name, the short summary the answer's own step
+         *     records (never page text), and how long it took.
+         */
+        StepEvent: {
+            /** Ms */
+            ms: number;
+            /** Node */
+            node: string;
+            /** Summary */
+            summary: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "step";
         };
         /**
          * StepOut
@@ -916,6 +1069,39 @@ export interface operations {
             };
         };
     };
+    chat_stream_chat_stream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string & (components["schemas"]["StepEvent"] | components["schemas"]["ProgressEvent"] | components["schemas"]["AnswerEvent"] | components["schemas"]["NeedsInputEvent"] | components["schemas"]["ErrorEvent"]);
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     chat_thread_chat__thread_id__get: {
         parameters: {
             query?: never;
@@ -969,6 +1155,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    chat_resume_stream_chat__thread_id__resume_stream_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatResumeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string & (components["schemas"]["StepEvent"] | components["schemas"]["ProgressEvent"] | components["schemas"]["AnswerEvent"] | components["schemas"]["NeedsInputEvent"] | components["schemas"]["ErrorEvent"]);
                 };
             };
             /** @description Validation Error */
