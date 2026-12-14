@@ -54,6 +54,25 @@ jobs:
             echo '::notice::Data-backed eval suites skipped in CI: they need data/ (the register snapshot, the rule index, the private extraction and embedding caches), which is never committed. Their thresholds stay enforced on machines with the data; the intent-accuracy suite runs here from the committed capture.'
           fi
 
+  hygiene:
+    # The unattended conveyor's entry gate: Conventional Commits title and commit
+    # subjects, and the branch lane (ticket/NN-slug, docs/slug for the docs lane).
+    # Only meaningful on pull_request; main pushes have no PR to check.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.7'
+          enable-cache: true
+          python-version: '3.12'
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: uv run python scripts/check_pr_hygiene.py ${{ github.event.number }}
+
   web:
     runs-on: ubuntu-latest
     defaults:
