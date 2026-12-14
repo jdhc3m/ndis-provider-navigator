@@ -1,6 +1,6 @@
 # Foreman resume state
 
-Updated: 2026-12-14 (Australia/Brisbane), after ticket 25 (PR #85). Tickets
+Updated: 2026-12-14 (Australia/Brisbane), after ticket 37 (PR #97). Tickets
 00–18 and 25 are on `main` with green CI; the board carries tickets 19–24
 (issues #58–#63, LangGraph/chat/research), 26–33 (#76–#83, the deployment
 phase — see `docs/deploy.md`, decided with the owner 2026-11-24: Fly.io,
@@ -631,6 +631,51 @@ updated. Facts the Builder of ticket 09 needs:
   block routes to the fallback instead of being skipped); `mock.ts` emits
   steps synchronously so mock mode shows no intermediate steps.
 
+- Ticket 37 — Rule index on pgvector, replacing the sqlite-vec adapter (issue
+  #89, PR #97). Note: `docs/learning/37-pgvector-rule-index.md`.
+  `PgvectorRuleStore` (`adapters/pgvector_rule_store.py`) implements the same
+  `RuleVectorStore` + `RuleIndexWriter` ports over a `rule_chunks` table +
+  `rule_meta` in Postgres: unit-normalised vectors as `'[…]'::vector` text
+  literals (repr(float) — no Python pgvector client package, dependency list
+  unchanged), per-strategy replace, first-build-fixes-dimension via
+  `ALTER TABLE … TYPE vector(dim)`. **Index: HNSW over a `halfvec` expression
+  index** (HNSW caps at 2,000 dims; embeddings are 3,072; ivfflat rejected —
+  needs training-sized lists at ~460 chunks) — the partial per-strategy index
+  selects candidates (`hnsw.ef_search = 200`, set inside the search
+  transaction), a materialized CTE, and the outer query re-ranks on the exact
+  float4 `embedding <=> query`. Trap caught by the parity test: one bound
+  parameter cast to two types resolves as halfvec and quantises the "exact"
+  distance (~1.5e-4 drift) — the query literal is bound twice.
+  `PgvectorEmbeddingCache` — the served query-time embedding cache as a
+  content-hash-keyed `embedding_cache` table (`double precision[]`) in the
+  same database; the build-time cache stays the local SQLite file
+  (documented split). Wiring: `NDIS_RULE_INDEX_URL` (empty default →
+  sqlite-vec file, byte-identical behaviour); `rule_store()` 503s while the
+  pg table is empty; `rule_store_maybe()` degrades to refusals when Postgres
+  is unreachable or the extension is missing;
+  `scripts/build_rule_index.py --index-url`. Tests:
+  `tests/test_rule_store_contract.py` (the port contract parametrised over
+  both adapters — pgvector kind runs on the postgres backend), parity
+  (48 × 12-dim fixture, same top-k/order/scores within 1e-5; fixture modulus
+  exceeds corpus size because exact ties order differently — sqlite-vec
+  returns tied rows in reverse insertion order), latency budget
+  (`tests/test_rule_store_latency.py`: 2,000 × 3072, p95 of 200 searches
+  < 50 ms, measured p95 ≈ 15 ms local Docker; asserts via
+  `pg_stat_user_indexes` that HNSW was scanned; runs in the required
+  `postgres` job), pg embedding-cache tests, wiring tests incl. the
+  unreachable-URL degrade on both backends. Repository table-inventory test
+  now subtracts the three rule/cache tables on the postgres backend (they
+  legitimately live in the shared test database). Measured: sqlite 1005
+  passed / 12 skipped; postgres 1026 passed / 1 skipped; fast evals 11
+  passed / 1 skipped; slow evals 17 passed / 1 skipped (~12:42). Review:
+  gates-are-the-review (deterministic conveyor). Follow-ups (not ticketed):
+  `scripts/rule_retrieval_report.py` and `evals/test_rule_retrieval.py` still
+  read the sqlite-vec index only (a pgvariant would need the real corpus
+  loaded into Postgres); no `/meta` disclosure of the active rule-index
+  backend (config env is the record); `pool_pre_ping` not set on the store
+  engine — a DB restart mid-process surfaces as a 502/degrade until a
+  reconnecting request.
+
 ## In progress
 
 - None. Ticket 21 (issue #60) is next in the LangGraph chain (ticket 20 #59
@@ -744,7 +789,8 @@ referenced exists. The Maps regex taxonomy lives in the DB `services` table
   that ticket 19's streaming landed (PR #95, 2026-12-14); run under the
   leaner-process decision of 2026-11-23 (one PR per ticket). The Postgres
   epic (34–40) continues on the conveyor in parallel: 35 blocked on owner
-  provisioning, 36+ unattended between LangGraph tickets.
+  provisioning, 36 and 37 done (2026-12-14), 38+ unattended between
+  LangGraph tickets.
 - **LLM quota facts for the phase (2026-11-23).** The free-tier daily quota
   covered ticket 18's captures (6 payloads, no 429s) but died during the
   review probe: the native endpoint returns 429, and the OpenAI-compat
