@@ -21,10 +21,11 @@ import pytest
 
 from ndis.adapters.golden_questions import read_golden, read_intent_cache
 from ndis.adapters.thresholds import read_thresholds
-from ndis.application.ask import INTENT_SYSTEM_PROMPT
+from ndis.application.ask import INTENT_SYSTEM_PROMPT, pre_execution_refusal
 from ndis.domain.intent import (
     REFUSAL_DECISION_REQUEST,
     REFUSAL_EMPTY_INTENT,
+    ProviderLookup,
     parse_intent,
 )
 
@@ -134,6 +135,40 @@ def test_locality_cases_parse_to_the_verified_filters(payloads: Mapping[str, str
         else:
             matched += 1
     assert matched == len(golden.locality_cases), "\n".join(failures)
+
+
+@pytest.mark.eval
+def test_lookup_cases_parse_to_the_verified_lookup(payloads: Mapping[str, str]) -> None:
+    """The provider-lookup questions (ticket 22) are captured like the filter ones: the
+    model must copy the name verbatim and the ABN digits only when the question states
+    them — a capture whose model invented either identifier fails here instead of
+    executing."""
+    golden = read_golden(GOLDEN)
+    matched = 0
+    failures: list[str] = []
+    for case in golden.lookup_cases:
+        if case.question not in payloads:
+            failures.append(f"{case.question}: no captured payload")
+            continue
+        parsed = parse_intent(payloads[case.question], question=case.question)
+        if parsed.intent is None:
+            failures.append(f"{case.question}: unparseable payload: {parsed.rejected}")
+            continue
+        lookup = parsed.intent.provider_lookup
+        expected = ProviderLookup(name=case.name, abn=case.abn)
+        if case.refusal is not None:
+            # A refused case: the /ask pipeline must refuse it before anything runs.
+            refusal = pre_execution_refusal(parsed)
+            if refusal is None or refusal[0] != case.refusal:
+                failures.append(f"{case.question}: refuses as {refusal}")
+            else:
+                matched += 1
+        elif lookup != expected:
+            failures.append(f"{case.question}: {lookup}")
+        else:
+            matched += 1
+    accuracy = matched / len(golden.lookup_cases)
+    assert accuracy >= read_thresholds(THRESHOLDS).lookup_accuracy, "\n".join(failures)
 
 
 @pytest.mark.eval

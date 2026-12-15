@@ -18,11 +18,14 @@ const BADGE_TONE: Record<ReturnType<typeof registrationBadge>, ChipTone> = {
 
 interface ProviderCardProps {
   provider: AskProviderOut
+  /** The "tell me about this provider" action (ticket 22): the chat passes it; the
+   * search page, which has no conversation, leaves it off. */
+  onAsk?: ((abn: string, name: string) => void) | undefined
 }
 
 /** One register entry with its distance from the origin postcode (when the API measured
  * one, labelled exact or approximate), its verified service mentions and their evidence. */
-export function ProviderCard({ provider }: ProviderCardProps) {
+export function ProviderCard({ provider, onAsk }: ProviderCardProps) {
   const badge = registrationBadge(provider.registration_status)
   const office = provider.head_office
   const place = [office.suburb, office.state, office.postcode].filter(Boolean).join(' ')
@@ -65,7 +68,7 @@ export function ProviderCard({ provider }: ProviderCardProps) {
       <section aria-label={`Services verified for ${provider.business_name}`}>
         {provider.services.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No services verified from this provider&apos;s website.
+            No services verified from this provider's website.
           </p>
         ) : (
           <ul className="flex flex-col gap-2">
@@ -77,6 +80,17 @@ export function ProviderCard({ provider }: ProviderCardProps) {
           </ul>
         )}
       </section>
+      {onAsk && (
+        <button
+          type="button"
+          onClick={() => {
+            onAsk(provider.abn, provider.business_name)
+          }}
+          className="tap-target transition-colors-fast cursor-pointer self-start rounded-md border-2 border-primary bg-card px-4 font-bold text-primary hover:bg-muted"
+        >
+          Tell me about this provider
+        </button>
+      )}
     </article>
   )
 }

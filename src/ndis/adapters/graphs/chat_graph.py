@@ -28,6 +28,18 @@ function, compiled with ``checkpointer=False`` so the parent's checkpointer cann
 it, and receives the already-parsed intent and the parse step in its input, so a resumed
 turn never parses twice. The inner invoke is ephemeral; only the outer chat state, which
 holds JSON-plain values only, is ever saved.
+
+A ``provider_lookup`` turn (ticket 22) routes to the ``research`` node instead: the
+ticket 21 research graph, embedded the same way with ``checkpointer=False`` (its state
+carries stored page text and raw HTML) and handed the already-parsed lookup, so a
+resumed turn never parses twice either. An ambiguous name interrupts *inside* the
+subgraph; the interrupt bubbles out of the node and the run pauses on the conversation's
+own checkpoint, and a resume re-enters the node — the subgraph runs again from its
+start, the deterministic register read returns the same candidates, and the resume value
+reaches the same ``interrupt()`` call, so the run continues inside the subgraph with the
+provider the user picked. The research node maps the run's outcome to the chat answer
+shape and stores the dossier document alongside it; a search/price/rule turn never
+enters the research branch, and a lookup turn runs no search section.
 """
 
 from typing import Any
@@ -38,6 +50,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 
 from ndis.adapters.graphs.ask_graph import build_ask_graph
+from ndis.adapters.graphs.research_graph import build_research_graph
 from ndis.application.ask import (
     compose_stage,
     parse_intent_stage,
@@ -52,19 +65,25 @@ from ndis.application.chat import (
     contextualise_stage,
     locality_choice_of,
     locality_pending_question,
+    research_turn_answer,
     standalone_question_of,
+    thread_abns,
     turn_document,
 )
-from ndis.domain.intent import parsed_intent_document, parsed_intent_of
+from ndis.application.research import compose_result
+from ndis.domain.intent import abns_in_text, parsed_intent_document, parsed_intent_of
 from ndis.domain.locality import locality_document, locality_of
 
 
 def build_chat_graph(
-    deps: ChatDeps, checkpointer: BaseCheckpointSaver | None = None
+    deps: ChatDeps, checkpointer: BaseCheckpointSaver[Any] | None = None
 ) -> CompiledStateGraph:
     """The compiled chat graph over the given use-case dependencies, saving its state
     with the given checkpointer (one per process, shared by every request and thread)."""
     ask_graph = build_ask_graph(deps.ask_deps, checkpointer=False)
+    assert deps.research_deps is not None, "the research branch needs research dependencies"
+    assert deps.dossier_to_json is not None, "the research branch needs the dossier shape"
+    research_graph = build_research_graph(deps.research_deps, checkpointer=False)
 
     def route_after_start(state: ChatState) -> str:
         """First turn when the thread holds no completed turn yet, follow-up otherwise."""
@@ -81,8 +100,15 @@ def build_chat_graph(
     def parse_intent_node(state: ChatState) -> dict[str, Any]:
         """Parse the standalone question into an intent — the turn's one model call —
         and reset the turn-scoped pause keys, so a previous turn's leftover choice or
-        error can never leak into this one."""
-        outcome = parse_intent_stage(deps.ask_deps, standalone_question_of(state))
+        error can never leak into this one. The conversation's shown ABNs go in with the
+        question, so a lookup the history grounds is accepted and an invented one is
+        not."""
+        outcome = parse_intent_stage(
+            deps.ask_deps,
+            standalone_question_of(state),
+            thread_abns=thread_abns(state.get("turns", ()))
+            | abns_in_text(state.get("message", "")),
+        )
         return {
             "parsed_intent": parsed_intent_document(outcome.parsed),
             "parse_step": step_document(outcome.step),
@@ -125,6 +151,53 @@ def build_chat_graph(
         """Back to the same question when the last answer named none of the options."""
         return "reask" if state.get("locality_error") else "answer"
 
+    def route_after_parse(state: ChatState) -> str:
+        """A provider-lookup turn goes to the research branch (a decision request keeps
+        its place ahead of it and is refused by the ask pipeline); every other turn runs
+        the sections pipeline, which refuses lookups it cannot act on."""
+        parsed = parsed_intent_of(state["parsed_intent"])
+        intent = parsed.intent
+        if (
+            intent is not None
+            and not intent.decision_request
+            and intent.provider_lookup is not None
+        ):
+            return "research"
+        return "precheck"
+
+    def research_node(state: ChatState) -> dict[str, Any]:
+        """Run the ticket 21 research graph on the parsed lookup and map the outcome to
+        the chat answer shape. The inner invoke is ephemeral (the research graph refuses
+        any checkpointer — its state carries page text); an ambiguous name interrupts
+        inside it and the run pauses on the conversation's own checkpoint, so a resume
+        re-enters this node and the subgraph carries on with the chosen provider. The
+        dossier enters the state only as the JSON document the API returns."""
+        parsed = parsed_intent_of(state["parsed_intent"])
+        intent = parsed.intent
+        assert intent is not None and intent.provider_lookup is not None, (
+            "the conditional edge routes here only for a provider-lookup turn"
+        )
+        lookup = intent.provider_lookup
+        research_input: dict[str, Any] = {
+            "query": lookup.identifies(),
+            "abn": lookup.abn,
+            "name": lookup.name,
+            "refresh": bool(state.get("refresh", False)),
+            "steps": [step_of(state["parse_step"])],
+        }
+        final = research_graph.invoke(research_input)
+        result = compose_result(final)
+        answer = deps.answer_to_json(
+            research_turn_answer(
+                standalone_question_of(state),
+                parsed,
+                result,
+                final.get("steps", ()),
+            )
+        )
+        dossier = None if result.dossier is None else deps.dossier_to_json(result.dossier)
+        return {"answer": answer, "dossier": dossier}
+
     def ask_node(state: ChatState) -> dict[str, Any]:
         """Run the ticket 15 ask pipeline on the standalone question, handing it the
         already-parsed intent and the parse step so a resumed turn never parses twice,
@@ -148,6 +221,7 @@ def build_chat_graph(
             state.get("rewritten", False),
             state.get("rewrite_reason"),
             state["answer"],
+            state.get("dossier"),
         )
         return {"turns": [turn]}
 
@@ -156,15 +230,19 @@ def build_chat_graph(
     builder.add_node("parse_intent", parse_intent_node)
     builder.add_node("precheck_locality", precheck_locality_node)
     builder.add_node("ask", ask_node)
+    builder.add_node("research", research_node)
     builder.add_node("remember_turn", remember_turn_node)
     builder.add_conditional_edges(
         START, route_after_start, {"first_turn": "parse_intent", "follow_up": "contextualise"}
     )
     builder.add_edge("contextualise", "parse_intent")
-    builder.add_edge("parse_intent", "precheck_locality")
+    builder.add_conditional_edges(
+        "parse_intent", route_after_parse, {"research": "research", "precheck": "precheck_locality"}
+    )
     builder.add_conditional_edges(
         "precheck_locality", route_after_precheck, {"answer": "ask", "reask": "precheck_locality"}
     )
     builder.add_edge("ask", "remember_turn")
+    builder.add_edge("research", "remember_turn")
     builder.add_edge("remember_turn", END)
     return builder.compile(checkpointer=checkpointer)

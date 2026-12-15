@@ -46,6 +46,7 @@ export const REPLY_1: ChatOut = {
   rewritten: TURN_1.rewritten,
   rewrite_reason: TURN_1.rewrite_reason,
   answer: TURN_1.answer,
+  dossier: null,
   pending: null,
 }
 
@@ -56,6 +57,7 @@ export const REPLY_2: ChatOut = {
   rewritten: TURN_2.rewritten,
   rewrite_reason: TURN_2.rewrite_reason,
   answer: TURN_2.answer,
+  dossier: null,
   pending: null,
 }
 
@@ -66,6 +68,7 @@ export const REPLY_REFUSAL: ChatOut = {
   rewritten: false,
   rewrite_reason: null,
   answer: REFUSAL,
+  dossier: null,
   pending: null,
 }
 
@@ -96,6 +99,7 @@ export const REPLY_PENDING: ChatOut = {
   rewritten: false,
   rewrite_reason: null,
   answer: null,
+  dossier: null,
   pending: PENDING_LOCALITY,
 }
 
@@ -117,6 +121,7 @@ export const REPLY_RESUMED: ChatOut = {
       candidates: [],
     },
   },
+  dossier: null,
   pending: null,
 }
 

@@ -169,6 +169,15 @@ class ResearchState(TypedDict, total=False):
     limits_hit: Annotated[str | None, _merge_limit]
     dossier: Dossier | None
     page: StoredPage
+    page_index: int
+    """The 1-based position of ``page`` in the run's page list, sent with the ``Send``
+    payload so the extract node's progress event can say "reading page n of m"."""
+    page_total: int
+    """How many pages the run is extracting this round, sent with the ``Send`` payload."""
+    provider_error: str | None
+    """Why the last choose-provider answer was refused (an option the question never
+    offered); the conditional edge loops back to the resolve node on it, and the re-ask
+    interrupt carries it as the payload's reason."""
     steps: Annotated[list[Step], operator.add]
 
 
@@ -241,7 +250,13 @@ def resolve_stage(
         return ResolveStage(ResearchStatus.NOT_ON_REGISTER, None, (), (), False, step)
     if len(matches) > 1:
         candidates = tuple(
-            ResearchCandidate(provider.abn, provider.business_name) for provider in matches[:5]
+            ResearchCandidate(
+                provider.abn,
+                provider.business_name,
+                suburb=provider.head_office.suburb,
+                state=provider.head_office.state,
+            )
+            for provider in matches[:5]
         )
         step = _stage_step(
             deps,

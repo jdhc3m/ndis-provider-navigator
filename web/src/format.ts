@@ -1,4 +1,4 @@
-import type { AskIntentOut, DistanceOut, LocalityOut } from './api/client'
+import type { AskIntentOut, DistanceOut, DossierOut, LocalityOut } from './api/client'
 
 /** `11111111111` → `11 111 111 111`, the way the ABR prints it. */
 export function formatAbn(abn: string): string {
@@ -152,4 +152,11 @@ export function formatMs(ms: number): string {
 
 export function formatCost(cost: number): string {
   return cost < 0.01 ? `$${cost.toFixed(6)}` : `$${cost.toFixed(4)}`
+}
+
+/** The chat message a provider card's action and the dossier card's refresh send: the
+ * name and ABN spelled out, so the guards accept the lookup (the message itself states
+ * both identifiers). */
+export function lookupMessageOf(dossier: DossierOut): string {
+  return `Tell me about ${dossier.business_name} (ABN ${dossier.abn}).`
 }

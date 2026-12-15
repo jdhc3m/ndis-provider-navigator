@@ -94,7 +94,10 @@ describe('createClient', () => {
     expect(fetchImpl).toHaveBeenNthCalledWith(1, 'http://api.test/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: 'Which providers in postcode 4101 offer speech pathology?' }),
+      body: JSON.stringify({
+        message: 'Which providers in postcode 4101 offer speech pathology?',
+        refresh: false,
+      }),
     })
     expect(fetchImpl).toHaveBeenNthCalledWith(2, 'http://api.test/chat', {
       method: 'POST',
@@ -102,6 +105,7 @@ describe('createClient', () => {
       body: JSON.stringify({
         message: 'and in South Bank?',
         thread_id: REPLY_1.thread_id,
+        refresh: false,
       }),
     })
     expect(fetchImpl).toHaveBeenNthCalledWith(3, `http://api.test/chat/${REPLY_1.thread_id}`, {

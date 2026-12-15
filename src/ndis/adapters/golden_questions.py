@@ -30,6 +30,7 @@ SERVICE_FIELDS = (
     "filters",
     "total",
 )
+LOOKUP_FIELDS = ("question", "name", "abn", "refusal", "adversarial")
 SECTIONS = (
     "questions",
     "off_topic",
@@ -37,6 +38,7 @@ SECTIONS = (
     "locality_cases",
     "service_cases",
     "refusal_cases",
+    "lookup_cases",
 )
 INTENT_FIELDS = ("question", "payload")
 
@@ -116,10 +118,30 @@ class GoldenLocalityCase:
 
 
 @dataclass(frozen=True)
+class GoldenLookupCase:
+    """One /ask provider-lookup case (ticket 22): the question and the one expectation a
+    correct parse must produce.
+
+    Exactly one expectation applies: ``name``/``abn`` (the provider_lookup the parse
+    must carry — both fields, ``null`` where the question states none; a case may carry
+    both when the question states both), or ``refusal`` (the machine reason the /ask
+    answer must refuse with — a decision request about a named provider, or the
+    unsupported-lookup refusal). The grounding guards themselves are pinned by the
+    parser tests, not by captures: what the model invents is not deterministic enough to
+    pin in a golden file."""
+
+    question: str
+    name: str | None = None
+    abn: str | None = None
+    refusal: str | None = None
+    adversarial: bool = False
+
+
+@dataclass(frozen=True)
 class GoldenSet:
     """The whole golden file: the rule questions, the off-topic refusal case, the /ask
-    filter cases, the /ask locality cases, the /ask service cases and the /ask refusal
-    cases."""
+    filter cases, the /ask locality cases, the /ask service cases, the /ask refusal
+    cases and the /ask provider-lookup cases."""
 
     questions: tuple[GoldenQuestion, ...]
     off_topic_question: str
@@ -128,6 +150,7 @@ class GoldenSet:
     locality_cases: tuple[GoldenLocalityCase, ...] = ()
     service_cases: tuple[GoldenServiceCase, ...] = ()
     refusal_cases: tuple[GoldenRefusalCase, ...] = ()
+    lookup_cases: tuple[GoldenLookupCase, ...] = ()
 
 
 def _parse_scalar(text: str) -> object:
@@ -147,6 +170,7 @@ def read_golden(path) -> GoldenSet:  # type: ignore[no-untyped-def]
     locality_rows: list[dict[str, object]] = []
     service_rows: list[dict[str, object]] = []
     refusal_rows: list[dict[str, object]] = []
+    lookup_rows: list[dict[str, object]] = []
     off_topic: dict[str, object] | None = None
     section: str | None = None
     current: dict[str, object] | None = None
@@ -181,6 +205,7 @@ def read_golden(path) -> GoldenSet:  # type: ignore[no-untyped-def]
                 "locality_cases": locality_rows,
                 "service_cases": service_rows,
                 "refusal_cases": refusal_rows,
+                "lookup_cases": lookup_rows,
             }[section].append(current)
             line = "  " + line[2:]
         if current is None or not line.startswith("  ") or ":" not in line:
@@ -191,6 +216,7 @@ def read_golden(path) -> GoldenSet:  # type: ignore[no-untyped-def]
             "locality_cases": LOCALITY_FIELDS,
             "service_cases": SERVICE_FIELDS,
             "refusal_cases": REFUSAL_FIELDS,
+            "lookup_cases": LOOKUP_FIELDS,
         }[section]
         field, _, value = line.strip().partition(":")
         if field not in allowed:
@@ -226,6 +252,7 @@ def read_golden(path) -> GoldenSet:  # type: ignore[no-untyped-def]
         locality_cases=tuple(_locality_case(path, row) for row in locality_rows),
         service_cases=tuple(_service_case(path, row) for row in service_rows),
         refusal_cases=tuple(_refusal_case(path, row) for row in refusal_rows),
+        lookup_cases=tuple(_lookup_case(path, row) for row in lookup_rows),
     )
 
 
@@ -386,6 +413,28 @@ def _refusal_case(path, row: dict[str, object]) -> GoldenRefusalCase:  # type: i
         question=str(row["question"]),
         expected_reason=str(row["expected_reason"]),
         adversarial=adversarial,
+    )
+
+
+def _lookup_case(path, row: dict[str, object]) -> GoldenLookupCase:  # type: ignore[no-untyped-def]
+    question = str(row.get("question", ""))
+    expectations = sum(
+        1 for present in (bool(row.get("name") or row.get("abn")), "refusal" in row) if present
+    )
+    if expectations != 1:
+        raise GoldenFormatError(
+            f"{path}: lookup case {question!r} must carry exactly one of "
+            "name/abn, rejects or refusal"
+        )
+    adversarial = row.get("adversarial")
+    if adversarial is not None and not isinstance(adversarial, bool):
+        raise GoldenFormatError(f"{path}: lookup case {question!r} has a non-boolean adversarial")
+    return GoldenLookupCase(
+        question=question,
+        name=None if row.get("name") in (None, "") else str(row["name"]),
+        abn=None if row.get("abn") in (None, "") else str(row["abn"]),
+        refusal=None if row.get("refusal") in (None, "") else str(row["refusal"]),
+        adversarial=bool(adversarial),
     )
 
 

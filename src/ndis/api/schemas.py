@@ -294,12 +294,22 @@ class AskPriceQueryOut(BaseModel):
     remoteness: str | None
 
 
+class AskProviderLookupOut(BaseModel):
+    """The provider the intent parse singled out for research: the name as the question
+    wrote it and/or its 11-digit ABN, both verified against what the question states or
+    the conversation has already shown."""
+
+    name: str | None
+    abn: str | None
+
+
 class AskIntentOut(BaseModel):
     """The parsed intent, echoed for transparency, with its rejection reasons."""
 
     provider_filters: AskIntentFiltersOut | None
     price_query: AskPriceQueryOut | None
     rule_question: str | None
+    provider_lookup: AskProviderLookupOut | None = None
     decision_request: bool
     parse_rejections: list[str]
 
@@ -307,6 +317,7 @@ class AskIntentOut(BaseModel):
     def from_intent(cls, intent: Intent, rejections: tuple[str, ...]) -> "AskIntentOut":
         filters = intent.provider_filters
         price = intent.price_query
+        lookup = intent.provider_lookup
         return cls(
             provider_filters=None
             if filters is None
@@ -327,6 +338,9 @@ class AskIntentOut(BaseModel):
                 remoteness=price.remoteness,
             ),
             rule_question=intent.rule_question,
+            provider_lookup=None
+            if lookup is None
+            else AskProviderLookupOut(name=lookup.name, abn=lookup.abn),
             decision_request=intent.decision_request,
             parse_rejections=list(rejections),
         )
@@ -525,10 +539,13 @@ class MetaOut(BaseModel):
 class ChatIn(BaseModel):
     """One message in a conversation. ``thread_id`` continues a thread the server
     created earlier (a UUID it issued on a previous answer); ``null`` starts a new one
-    and the answer names it. A client-sent id must be a UUID."""
+    and the answer names it. A client-sent id must be a UUID. ``refresh`` asks a
+    provider-lookup turn to re-run its research instead of serving a fresh findings
+    cache (the dossier card's refresh action)."""
 
     message: str = Field(min_length=3, max_length=500)
     thread_id: str | None = None
+    refresh: bool = False
 
     @field_validator("thread_id")
     @classmethod
@@ -551,9 +568,11 @@ class ChatOptionOut(BaseModel):
 
 
 class PendingOut(BaseModel):
-    """The question a paused turn is waiting on: which place the user meant, with one
-    option per candidate. ``reason`` is set when the last resume answer named none of
-    the options (the question is asked again with the same options)."""
+    """The question a paused turn is waiting on: which place the user meant (kind
+    ``choose_locality``) or which provider (kind ``choose_provider``, raised inside the
+    research subgraph), with one option per candidate. ``reason`` is set when the last
+    resume answer named none of the options (the question is asked again with the same
+    options)."""
 
     kind: str
     question: str
@@ -568,22 +587,101 @@ class ChatResumeIn(BaseModel):
     option_id: str = Field(min_length=1)
 
 
+class FindingOut(BaseModel):
+    """One recorded finding: its source, kind and value, with the verbatim quote and URL a
+    website finding carries and the day it was observed."""
+
+    source: str
+    kind: str
+    value: str
+    quote: str | None
+    url: str | None
+    observed_at: date
+
+    @classmethod
+    def from_finding(cls, finding: Finding) -> "FindingOut":
+        return cls(
+            source=finding.source.value,
+            kind=finding.kind,
+            value=finding.value,
+            quote=finding.quote,
+            url=finding.url,
+            observed_at=finding.observed_at,
+        )
+
+
+class ServicePriceGroupOut(BaseModel):
+    """The catalogue items one website-described service matched, with its total."""
+
+    service: str
+    label: str
+    phrase: str
+    total: int
+    items: list[SupportItemSummaryOut]
+
+    @classmethod
+    def from_group(cls, group: ServicePriceGroup) -> "ServicePriceGroupOut":
+        return cls(
+            service=group.service.value,
+            label=entry_of(group.service).label,
+            phrase=group.phrase,
+            total=group.total,
+            items=[SupportItemSummaryOut.from_item(item) for item in group.items],
+        )
+
+
+class DossierOut(BaseModel):
+    """The composed research dossier: the register facts, the findings, the neutral flags,
+    the website-described services and their catalogue price context."""
+
+    abn: str
+    business_name: str
+    registration_status: str
+    registration_expires_on: date
+    findings: list[FindingOut]
+    flags: list[str]
+    services: list[str]
+    prices: list[ServicePriceGroupOut]
+    caveat: str | None
+    limits_hit: str | None
+    observed_at: date
+
+    @classmethod
+    def from_dossier(cls, dossier: Dossier) -> "DossierOut":
+        return cls(
+            abn=dossier.abn,
+            business_name=dossier.business_name,
+            registration_status=dossier.registration_status,
+            registration_expires_on=dossier.registration_expires_on,
+            findings=[FindingOut.from_finding(finding) for finding in dossier.findings],
+            flags=list(dossier.flags),
+            services=[service.value for service in dossier.services],
+            prices=[ServicePriceGroupOut.from_group(group) for group in dossier.prices],
+            caveat=dossier.caveat,
+            limits_hit=dossier.limits_hit,
+            observed_at=dossier.observed_at,
+        )
+
+
 class ChatTurnOut(BaseModel):
     """One stored conversation turn: the user's message, the standalone question it was
-    understood as (the rewrite disclosure included), and the answer in the /ask shape."""
+    understood as (the rewrite disclosure included), and the answer in the /ask shape.
+    ``dossier`` carries the provider research a lookup turn produced."""
 
     message: str
     standalone_question: str
     rewritten: bool
     rewrite_reason: str | None
     answer: AskOut
+    dossier: DossierOut | None = None
 
 
 class ChatOut(BaseModel):
     """One turn's result: the thread to keep sending, the standalone question the
     follow-up was understood as (equal to the message on a first turn, or when a bad
     rewrite fell back to it), and — when the turn completed — the answer in the /ask
-    shape. A turn that stopped to ask which place the user meant instead returns
+    shape. A provider-lookup turn's answer carries the researched ``dossier``. A turn
+    that stopped to ask which place or which provider the user meant instead returns
     ``status: "needs_input"`` with ``pending`` set and no answer; resuming it with
     ``POST /chat/{thread_id}/resume`` finishes the same turn."""
 
@@ -593,6 +691,7 @@ class ChatOut(BaseModel):
     rewritten: bool = False
     rewrite_reason: str | None = None
     answer: AskOut | None = None
+    dossier: DossierOut | None = None
     pending: PendingOut | None = None
 
 
@@ -693,82 +792,6 @@ class ResearchCandidateOut(BaseModel):
     @classmethod
     def from_candidate(cls, candidate: ResearchCandidate) -> "ResearchCandidateOut":
         return cls(abn=candidate.abn, business_name=candidate.business_name)
-
-
-class FindingOut(BaseModel):
-    """One recorded finding: its source, kind and value, with the verbatim quote and URL a
-    website finding carries and the day it was observed."""
-
-    source: str
-    kind: str
-    value: str
-    quote: str | None
-    url: str | None
-    observed_at: date
-
-    @classmethod
-    def from_finding(cls, finding: Finding) -> "FindingOut":
-        return cls(
-            source=finding.source.value,
-            kind=finding.kind,
-            value=finding.value,
-            quote=finding.quote,
-            url=finding.url,
-            observed_at=finding.observed_at,
-        )
-
-
-class ServicePriceGroupOut(BaseModel):
-    """The catalogue items one website-described service matched, with its total."""
-
-    service: str
-    label: str
-    phrase: str
-    total: int
-    items: list[SupportItemSummaryOut]
-
-    @classmethod
-    def from_group(cls, group: ServicePriceGroup) -> "ServicePriceGroupOut":
-        return cls(
-            service=group.service.value,
-            label=entry_of(group.service).label,
-            phrase=group.phrase,
-            total=group.total,
-            items=[SupportItemSummaryOut.from_item(item) for item in group.items],
-        )
-
-
-class DossierOut(BaseModel):
-    """The composed research dossier: the register facts, the findings, the neutral flags,
-    the website-described services and their catalogue price context."""
-
-    abn: str
-    business_name: str
-    registration_status: str
-    registration_expires_on: date
-    findings: list[FindingOut]
-    flags: list[str]
-    services: list[str]
-    prices: list[ServicePriceGroupOut]
-    caveat: str | None
-    limits_hit: str | None
-    observed_at: date
-
-    @classmethod
-    def from_dossier(cls, dossier: Dossier) -> "DossierOut":
-        return cls(
-            abn=dossier.abn,
-            business_name=dossier.business_name,
-            registration_status=dossier.registration_status,
-            registration_expires_on=dossier.registration_expires_on,
-            findings=[FindingOut.from_finding(finding) for finding in dossier.findings],
-            flags=list(dossier.flags),
-            services=[service.value for service in dossier.services],
-            prices=[ServicePriceGroupOut.from_group(group) for group in dossier.prices],
-            caveat=dossier.caveat,
-            limits_hit=dossier.limits_hit,
-            observed_at=dossier.observed_at,
-        )
 
 
 class ResearchOut(BaseModel):

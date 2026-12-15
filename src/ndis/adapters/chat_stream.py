@@ -27,6 +27,7 @@ from ndis.api.schemas import (
     AnswerEvent,
     AskOut,
     ChatOut,
+    DossierOut,
     ErrorEvent,
     NeedsInputEvent,
     PendingOut,
@@ -91,6 +92,7 @@ def chat_turn_outcome(
             pending=PendingOut.model_validate(value),
         )
     turn = final["turns"][-1]
+    dossier = turn.get("dossier")
     return ChatOut(
         thread_id=thread_id,
         status="answered",
@@ -98,6 +100,7 @@ def chat_turn_outcome(
         rewritten=turn["rewritten"],
         rewrite_reason=turn["rewrite_reason"],
         answer=AskOut.model_validate(turn["answer"]),
+        dossier=None if dossier is None else DossierOut.model_validate(dossier),
     )
 
 

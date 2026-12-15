@@ -783,11 +783,51 @@ updated. Facts the Builder of ticket 09 needs:
   the Postgres checkpointer; no-env /meta `sqlite`. The real Cloud SQL run stays
   with the owner (ticket 35). Gates-are-the-review (deterministic conveyor).
 
+- Ticket 22 — Research inside the chat: routing, subgraph and the dossier card (issue
+  #61, PR pending at write time). Note:
+  `docs/learning/22-research-in-chat.md`. `Intent` gains `provider_lookup
+  {name, abn}`; the chat graph routes it to the ticket 21 research graph as a
+  `checkpointer=False` subgraph inside one node, and an ambiguous name interrupts
+  INSIDE the subgraph — the pause persists only through the parent chat checkpoint
+  under the thread (spike-proven against langgraph 1.2.24: the resume re-runs the
+  subgraph from its start and the value reaches the same `interrupt()` call; the
+  Postgres restart test rebuilds the saver and resumes to a dossier). Guards in
+  `domain/intent.py`: an ABN is accepted only when its digits appear in the question
+  text or the thread's shown providers (the chat folds the raw message's own ABN runs
+  in via `abns_in_text`); a name only when it appears in the question; an empty
+  `{null, null}` lookup is dropped silently (the lite model echoes the shape's nulls —
+  the /ask refusal floor caught the first attempt). `/ask` refuses a lookup-only
+  question with `provider_lookup_unsupported`; decision requests keep precedence.
+  Rewrite prompt names provider + ABN for "the second one". Research nodes emit
+  `progress` custom events (counts/URLs only); the stream mapping forwards only those
+  (page text appears in raw langgraph chunks but never leaves the API — pinned by the
+  mapped-events test). API: `ChatOut`/`ChatTurnOut` gain `dossier` (DossierOut, stored
+  JSON-plain), `ChatIn` gains `refresh` (the dossier card's Refresh). Web: DossierCard
+  (fixed section order, caveat always visible, cached note derived from the resolve
+  step), choose_provider buttons, provider-card "Tell me about this provider" action.
+  Golden: 6 `lookup_cases` + new floor `lookup_accuracy: 0.85` (1.0 measured); 3 new
+  chat conversations (by position, ambiguous name on the REAL ambiguous pair
+  Allcare/Allcare with the same ABNs in the replay fixtures, refused opinion); ALL
+  captures re-recorded under the new prompt (`LLM_MODEL` fallback — the configured
+  model's daily quota was out; no model name committed). Capture-script hardening:
+  summaries are overwritten (never setdefault — a stale-era summary broke every
+  rewrite digest) and written even on failure; `--rebuild-summaries` re-executes the
+  committed intents (zero quota) and prunes rows the golden set no longer reaches.
+  Measured: sqlite 1121 passed / 33 skipped; postgres 1165 passed / 4 skipped; slow
+  evals 17 passed / 3 skipped (~20 min); 62 Vitest; bundle 275.5 kB / 81.7 kB gzip.
+  Live demo run as written (2026-12-15) incl. the cached second request through the
+  Postgres findings cache; screenshots `dossier-*` / `chat-provider-*` at 1440/375 px.
+  Follow-ups (not ticketed): the research node's state is never checkpointed (by
+  design, page text); a follow-up after a dossier turn has no providers_shown in its
+  summary, so a positional reference resolves from the last provider-bearing page
+  (disclosed by the rewrite itself); the pre-existing state+postcode register query
+  takes ~105 s (bounded the capture wall time; the known /providers latency follow-up
+  covers it).
+
 ## In progress
 
-- None. Ticket 22 (issue #61) is next in the LangGraph chain (research in
-  the chat: routing, subgraph and the dossier card — builds directly on
-  ticket 19's streaming and ticket 21's research graph). Ticket 20 stays
+- Ticket 22 (issue #61, research in the chat) is on branch
+  `ticket/22-research-in-chat`, PR pending at write time. Ticket 20 stays
   closed (superseded by merged ticket 38). The Postgres migration epic is
   complete on the code side: ticket 40 (#92, cutover) merged — server
   deployments set `NDIS_SERVER=1`, require `NDIS_DATABASE_URL` (fail-fast

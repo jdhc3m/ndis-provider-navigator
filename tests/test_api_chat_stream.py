@@ -21,21 +21,33 @@ from ndis.adapters.sqlite_repository import (
 )
 from ndis.api import dependencies
 from ndis.api.app import chat_resume_stream, chat_stream, create_app
+from ndis.api.schemas import DossierOut
 from ndis.application.ask import AskDeps, MissingIndexRuleAnswerer
 from ndis.application.catalogue import GetPriceLimit, SearchSupportItems
 from ndis.application.chat import ChatDeps
 from ndis.application.extraction import LlmError, LlmRequest, LlmResult
 from ndis.application.providers import ListProviders, LocalityResolver
+from ndis.application.research import ResearchDeps
 from ndis.domain.answer import ClaimedService
 from ndis.domain.locality import Locality
 from ndis.domain.taxonomy import Service
 from tests.conftest import (
+    RESEARCH_PAGE_TEXT,
+    RESEARCH_QUOTE,
+    RESEARCH_UNIQUE,
     SEED_PROVIDERS,
     SEED_SUPPORT_ITEMS,
     ChatFakeClient,
     ChatFakeEvidence,
     LocalityDirectoryStub,
+    ResearchChatClient,
+    ResearchFakeCache,
+    ResearchFakeOutlets,
+    ResearchFakePages,
+    ResearchFakeProviders,
+    ResearchFakeSearch,
     chat_intent_payload,
+    research_deps_stub,
 )
 
 FIRST_QUESTION = "providers in postcode 4101"
@@ -101,6 +113,8 @@ def make_api(
             clock=lambda: 0.0,
         ),
         answer_to_json=lambda answer: _answer_json(answer),
+        research_deps=research_deps_stub(),
+        dossier_to_json=lambda dossier: {"abn": dossier.abn},
     )
     saver = InMemorySaver()
     app = create_app()
@@ -329,3 +343,77 @@ def test_a_turn_streams_again_after_a_completed_one(repos) -> None:
     second = client.post("/chat/stream", json={"message": FIRST_QUESTION})
     assert second.status_code == 200
     assert any(event["event"] == "answer" for event in parse_sse(second.text))
+
+
+# --- A streamed research turn (ticket 22) ----------------------------------------------------
+
+LOOKUP_QUESTION = "Tell me about Unique Therapy."
+LOOKUP_INTENT = chat_intent_payload(provider_lookup='{"name": "Unique Therapy", "abn": null}')
+
+
+def make_research_api(repos) -> TestClient:
+    """The streamed endpoints over the research branch: the lookup turn streams the
+    research nodes' progress before the answer."""
+    providers, catalogue = repos
+    claims = {
+        RESEARCH_PAGE_TEXT: [
+            {"service": "occupational_therapy", "quote": RESEARCH_QUOTE, "confidence": 1.0}
+        ]
+    }
+    fake = SwitchableClient(
+        ResearchChatClient(
+            f'{{"standalone_question": "{LOOKUP_QUESTION}"}}',
+            {LOOKUP_QUESTION: LOOKUP_INTENT},
+            claims,
+        )
+    )
+    deps = ChatDeps(
+        client=fake,
+        ask_deps=AskDeps(
+            client=fake,
+            providers=ListProviders(providers),
+            catalogue=GetPriceLimit(catalogue),
+            rule_answerer=MissingIndexRuleAnswerer(),
+            evidence=ChatFakeEvidence(),
+            locality_resolver=LocalityResolver(LocalityDirectoryStub(())),
+            service_search=SearchSupportItems(catalogue),
+            clock=lambda: 0.0,
+        ),
+        answer_to_json=lambda answer: _answer_json(answer),
+        research_deps=ResearchDeps(
+            client=fake,
+            providers=ResearchFakeProviders([RESEARCH_UNIQUE]),
+            outlets=ResearchFakeOutlets(),
+            pages=ResearchFakePages({RESEARCH_UNIQUE.abn: (RESEARCH_PAGE_TEXT,)}),
+            service_search=ResearchFakeSearch(),
+            cache=ResearchFakeCache(),
+        ),
+        dossier_to_json=lambda dossier: DossierOut.from_dossier(dossier).model_dump(mode="json"),
+    )
+    saver = InMemorySaver()
+    app = create_app()
+    app.dependency_overrides[dependencies.chat_graph] = lambda: build_chat_graph(
+        deps, checkpointer=saver
+    )
+    app.dependency_overrides[dependencies.chat_checkpointer] = lambda: saver
+    return TestClient(app)
+
+
+def test_a_streamed_research_turn_shows_progress_before_the_answer(repos) -> None:
+    client = make_research_api(repos)
+    with client.stream("POST", "/chat/stream", json={"message": LOOKUP_QUESTION}) as response:
+        body = response.read().decode()
+    events = parse_sse(body)
+    kinds = [event["event"] for event in events]
+    assert kinds[-1] == "answer"
+    assert "progress" in kinds
+    progress = [event["data"]["message"] for event in events if event["event"] == "progress"]
+    answer_index = kinds.index("answer")
+    first_progress_index = kinds.index("progress")
+    assert first_progress_index < answer_index
+    assert any("Resolving" in message for message in progress)
+    assert any("Reading page 1 of 1" in message for message in progress)
+    assert any("Saving" in message for message in progress)
+    # No event carries page text.
+    for event in events:
+        assert RESEARCH_PAGE_TEXT not in json.dumps(event)

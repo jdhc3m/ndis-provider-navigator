@@ -110,10 +110,22 @@ class Finding:
 
 @dataclass(frozen=True)
 class ResearchCandidate:
-    """One register match when a name resolves to several providers."""
+    """One register match when a name resolves to several providers: the identity the
+    resume choice pins (the ABN) and the label that tells the candidates apart (the
+    business name and the head office's suburb and state, ``None`` when the register
+    row carries none)."""
 
     abn: str
     business_name: str
+    suburb: str | None = None
+    state: str | None = None
+
+    def label(self) -> str:
+        """The option label the choose-provider question offers: the name and ABN, with
+        the head office's place when the register row carries one."""
+        place = ", ".join(part for part in (self.suburb, self.state) if part)
+        base = f"{self.business_name} ({self.abn})"
+        return f"{base} — {place}" if place else base
 
 
 @dataclass(frozen=True)
@@ -250,6 +262,27 @@ def findings_fresh(
         return False
     newest = max(finding.observed_at for finding in findings)
     return (today - newest).days < ttl_days
+
+
+NOT_ON_REGISTER_EXPLANATION = (
+    "No provider by that name or ABN was found on the NDIS provider register this "
+    "system reads, so there is nothing to research. Check the spelling, or search for "
+    "providers by place or service instead."
+)
+
+
+def provider_choice_of(
+    value: object, candidates: Sequence[ResearchCandidate]
+) -> ResearchCandidate | None:
+    """The candidate a resume value names, or ``None`` when it is not exactly one of the
+    offered options — the ticket 18 rule, applied to the choose-provider question: an
+    answer can never pin a provider the question never offered."""
+    if not isinstance(value, str):
+        return None
+    for candidate in candidates:
+        if candidate.abn == value:
+            return candidate
+    return None
 
 
 def registration_flags(provider: Provider, today: date) -> tuple[str, ...]:

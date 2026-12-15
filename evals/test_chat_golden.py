@@ -55,16 +55,29 @@ from ndis.adapters.sqlite_repository import (
     create_sqlite_engine,
 )
 from ndis.adapters.thresholds import read_thresholds
-from ndis.api.schemas import AskOut
+from ndis.api.schemas import AskOut, DossierOut
 from ndis.application.ask import INTENT_SYSTEM_PROMPT, AskDeps, MissingIndexRuleAnswerer
 from ndis.application.catalogue import GetPriceLimit, SearchSupportItems
 from ndis.application.chat import CONTEXTUALISE_SYSTEM_PROMPT, ChatDeps, TurnSummarizer
 from ndis.application.extraction import LlmClient, LlmRequest, LlmResult
 from ndis.application.providers import ListProviders, LocalityResolver
+from ndis.application.research import ResearchDeps
+from ndis.domain.entities import Provider
 from ndis.domain.extraction import TokenBudget
 from ndis.domain.intent import ProviderFilters
 from ndis.domain.locality import Locality
-from tests.conftest import SEED_PROVIDERS, SEED_SUPPORT_ITEMS, LocalityDirectoryStub
+from tests.conftest import (
+    RESEARCH_GOLDEN_PROVIDERS,
+    SEED_PROVIDERS,
+    SEED_SUPPORT_ITEMS,
+    LocalityDirectoryStub,
+    ResearchFakeCache,
+    ResearchFakeOutlets,
+    ResearchFakePages,
+    ResearchFakeProviders,
+    ResearchFakeSearch,
+    make_provider,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = ROOT / "evals" / "chat_golden.yaml"
@@ -212,6 +225,11 @@ def _compare_expectation(turn: GoldenTurn, answer: Mapping[str, Any]) -> list[st
         rule = intent.get("rule_question")
         if not isinstance(rule, str) or turn.rule_contains.casefold() not in rule.casefold():
             problems.append(f"rule_question:{rule!r}")
+    if turn.lookup is not None:
+        lookup = intent.get("provider_lookup")
+        expected = {"name": turn.lookup.name, "abn": turn.lookup.abn}
+        if lookup != expected:
+            problems.append(f"provider_lookup:{lookup!r}")
     # A price or rule follow-up that switched away from providers must not keep filters —
     # unless the turn expects them: the rewrite copies the place forward, so a service
     # follow-up may legitimately carry the combined shape (filters plus the price query).
@@ -227,7 +245,10 @@ def _pending_of(graph: Any, config: dict[str, Any]) -> dict[str, Any] | None:
     for task in snapshot.tasks:
         for item in task.interrupts:
             value = getattr(item, "value", None)
-            if isinstance(value, dict) and value.get("kind") == "choose_locality":
+            if isinstance(value, dict) and value.get("kind") in (
+                "choose_locality",
+                "choose_provider",
+            ):
                 return value
     return None
 
@@ -254,16 +275,32 @@ def run_replay(
                 payload = _pending_of(graph, config)
                 if payload is None:
                     outcome.failures.append(
-                        f"{conversation.id} turn {index + 1}: expected the locality "
-                        "question to pause, nothing is pending"
+                        f"{conversation.id} turn {index + 1}: expected the turn to "
+                        "pause, nothing is pending"
                     )
                     continue
-                if payload.get("options") != PADDINGTON_OPTIONS:
-                    outcome.failures.append(
-                        f"{conversation.id} turn {index + 1}: unexpected options "
-                        f"{payload.get('options')!r}"
-                    )
-                    continue
+                if payload.get("kind") == "choose_locality":
+                    if payload.get("options") != PADDINGTON_OPTIONS:
+                        outcome.failures.append(
+                            f"{conversation.id} turn {index + 1}: unexpected options "
+                            f"{payload.get('options')!r}"
+                        )
+                        continue
+                else:
+                    # The choose-provider pause (ticket 22): the candidates are register
+                    # rows, so the replay asserts the shape and that the golden choice is
+                    # among them, not their labels.
+                    options = payload.get("options") or ()
+                    if (
+                        payload.get("kind") != "choose_provider"
+                        or not options
+                        or not any(option.get("id") == turn.choose for option in options)
+                    ):
+                        outcome.failures.append(
+                            f"{conversation.id} turn {index + 1}: the provider question "
+                            f"does not offer {turn.choose!r} (options {options!r})"
+                        )
+                        continue
                 final = graph.invoke(Command(resume=turn.choose), config)
                 if _pending_of(graph, config) is not None:
                     outcome.failures.append(
@@ -334,15 +371,33 @@ def seed_replay_repos(tmp_path: Path) -> ReplayRepos:
     return ReplayRepos(providers=providers, catalogue=catalogue)
 
 
+def replay_research_providers(cache: ChatCache) -> tuple[Provider, ...]:
+    """The register rows the replay's research branch resolves against: every provider
+    the cache's summaries say a golden turn showed (so a lookup by ABN or name resolves
+    exactly as capture time did), plus the ambiguous pair the choose-provider golden
+    conversation pauses on."""
+    seen: dict[str, Provider] = {}
+    for summary in cache.summaries.values():
+        for item in summary.get("providers_shown") or ():
+            abn = str(item.get("abn") or "")
+            name = str(item.get("business_name") or "")
+            if abn and name and abn not in seen:
+                seen[abn] = make_provider(abn, name)
+    return tuple([*seen.values(), *RESEARCH_GOLDEN_PROVIDERS])
+
+
 def fixture_chat_deps(
     client: LlmClient,
     repos: ReplayRepos,
     *,
     summarize_turns: TurnSummarizer | None = None,
+    research_providers: Sequence[Provider] = (),
 ) -> ChatDeps:
     """The replay's chat dependencies over the seeded repositories. Nothing here can
     touch the rewrite prompts any more: their history comes from the cache's summaries,
-    so whatever executes downstream of the contextualise stage cannot drift a digest."""
+    so whatever executes downstream of the contextualise stage cannot drift a digest.
+    The research branch runs over the given register rows with no pages and an empty
+    findings cache: a lookup turn completes without a model call and without pages."""
     return ChatDeps(
         client=client,
         ask_deps=AskDeps(
@@ -355,6 +410,15 @@ def fixture_chat_deps(
             service_search=SearchSupportItems(repos.catalogue),
         ),
         answer_to_json=lambda answer: AskOut.from_result(answer).model_dump(mode="json"),
+        research_deps=ResearchDeps(
+            client=client,
+            providers=ResearchFakeProviders(research_providers),
+            outlets=ResearchFakeOutlets(),
+            pages=ResearchFakePages({}),
+            service_search=ResearchFakeSearch(),
+            cache=ResearchFakeCache(),
+        ),
+        dossier_to_json=lambda dossier: DossierOut.from_dossier(dossier).model_dump(mode="json"),
         summarize_turns=summarize_turns,
     )
 
@@ -367,7 +431,12 @@ def build_replay_deps(
     :func:`ndis.application.chat.default_turn_summaries`, is what capture time ran)."""
     client = ReplayChatClient(cache.rewrites, cache.intents)
     summarizer = CachedSummarizer(cache.summaries)
-    deps = fixture_chat_deps(client, repos, summarize_turns=summarizer)
+    deps = fixture_chat_deps(
+        client,
+        repos,
+        summarize_turns=summarizer,
+        research_providers=replay_research_providers(cache),
+    )
     return deps, client, summarizer
 
 

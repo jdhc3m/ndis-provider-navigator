@@ -6,11 +6,19 @@ interface ProvidersColumnProps {
   answer: AskOut
   onPickExample: (question: string) => void
   examples: readonly string[]
+  /** The provider card's "tell me about" action (ticket 22): the chat passes it; the
+   * search page, which has no conversation, leaves it off. */
+  onProviderAsk?: ((abn: string, name: string) => void) | undefined
 }
 
 /** Left column: the caveat line, the distance origin (once, when the API ranked by it), then
  * the provider cards in the order the API returned them, or the empty state. */
-export function ProvidersColumn({ answer, onPickExample, examples }: ProvidersColumnProps) {
+export function ProvidersColumn({
+  answer,
+  onPickExample,
+  examples,
+  onProviderAsk,
+}: ProvidersColumnProps) {
   const filters = answer.intent?.provider_filters ?? null
   if (filters === null) {
     return (
@@ -58,7 +66,7 @@ export function ProvidersColumn({ answer, onPickExample, examples }: ProvidersCo
         <ul className="flex flex-col gap-3">
           {answer.providers.map((provider) => (
             <li key={provider.abn}>
-              <ProviderCard provider={provider} />
+              <ProviderCard provider={provider} onAsk={onProviderAsk} />
             </li>
           ))}
         </ul>

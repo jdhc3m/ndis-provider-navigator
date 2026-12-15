@@ -5,13 +5,22 @@ import json
 
 import pytest
 
+from ndis.application.ask import pre_execution_refusal
 from ndis.domain.intent import (
     DECISION_REFUSAL_EXPLANATION,
+    PROVIDER_LOOKUP_UNSUPPORTED_EXPLANATION,
+    REFUSAL_DECISION_REQUEST,
+    REFUSAL_PROVIDER_LOOKUP_UNSUPPORTED,
+    REJECTION_PROVIDER_ABN_NOT_IN_CONTEXT,
+    REJECTION_PROVIDER_NAME_NOT_IN_QUESTION,
     Intent,
     ParsedIntent,
     PriceQuery,
     ProviderFilters,
+    ProviderLookup,
+    abns_in_text,
     item_in_question,
+    lookup_rejection_of,
     parse_intent,
     parsed_intent_document,
     parsed_intent_of,
@@ -372,3 +381,147 @@ def test_the_parsed_intent_document_round_trips_every_shape() -> None:
         assert parsed_intent_of(document) == parsed
         # The document itself is JSON-plain by construction.
         assert json.loads(json.dumps(document)) == document
+
+
+# --- Provider lookup (ticket 22) -------------------------------------------------------------
+
+LOOKUP_ABN = "51824753556"
+
+
+def _lookup_payload(name: str | None, abn: str | None) -> str:
+    return json.dumps({"provider_lookup": {"name": name, "abn": abn}})
+
+
+def test_a_lookup_with_a_name_parses_when_the_question_names_it() -> None:
+    question = "Tell me about Sunshine Support Services."
+    parsed = parse_intent(_lookup_payload("Sunshine Support Services", None), question=question)
+    assert parsed.intent is not None
+    assert parsed.intent.provider_lookup == ProviderLookup(
+        name="Sunshine Support Services", abn=None
+    )
+    assert not parsed.rejected
+    assert not parsed.intent.empty()
+
+
+def test_a_lookup_with_an_abn_parses_when_the_question_states_it() -> None:
+    question = f"Which services does the provider with ABN {LOOKUP_ABN} offer?"
+    parsed = parse_intent(_lookup_payload(None, LOOKUP_ABN), question=question)
+    assert parsed.intent is not None
+    assert parsed.intent.provider_lookup == ProviderLookup(name=None, abn=LOOKUP_ABN)
+
+
+def test_a_spaced_abn_in_the_question_is_grounded() -> None:
+    question = "Research provider 12 345 678 901 and tell me about them."
+    parsed = parse_intent(_lookup_payload(None, "12345678901"), question=question)
+    assert parsed.intent is not None
+    assert parsed.intent.provider_lookup == ProviderLookup(name=None, abn="12345678901")
+
+
+def test_a_lookup_with_both_parses_when_both_are_in_the_question() -> None:
+    question = "Tell me about Acme Care, ABN 10000000001."
+    parsed = parse_intent(_lookup_payload("Acme Care", "10000000001"), question=question)
+    assert parsed.intent is not None
+    assert parsed.intent.provider_lookup == ProviderLookup(name="Acme Care", abn="10000000001")
+
+
+def test_an_abn_in_neither_the_question_nor_the_thread_is_rejected() -> None:
+    question = "Tell me about that provider."
+    parsed = parse_intent(_lookup_payload("That provider", LOOKUP_ABN), question=question)
+    assert parsed.intent is not None
+    assert parsed.intent.provider_lookup is None
+    assert REJECTION_PROVIDER_ABN_NOT_IN_CONTEXT in parsed.rejected
+    assert parsed.intent.empty()
+
+
+def test_an_abn_shown_earlier_in_the_thread_is_grounded() -> None:
+    question = "Tell me about that provider again."
+    parsed = parse_intent(
+        _lookup_payload("That provider", LOOKUP_ABN), question=question, thread_abns=[LOOKUP_ABN]
+    )
+    assert parsed.intent is not None
+    assert parsed.intent.provider_lookup == ProviderLookup(name="That provider", abn=LOOKUP_ABN)
+
+
+def test_abns_the_message_itself_stated_ground_a_lookup() -> None:
+    # The chat graph folds the raw message's own ABNs into the thread set; a digit run
+    # split by spaces is still the user's own.
+    assert abns_in_text("look up 12 345 678 901 please") == frozenset({"12345678901"})
+    assert abns_in_text("no digits here") == frozenset()
+    assert abns_in_text("123456789012 is twelve digits") == frozenset()
+
+
+def test_a_name_absent_from_the_question_is_rejected() -> None:
+    question = "Tell me about them."
+    parsed = parse_intent(_lookup_payload("Acme Care", None), question=question)
+    assert parsed.intent is not None
+    assert parsed.intent.provider_lookup is None
+    assert REJECTION_PROVIDER_NAME_NOT_IN_QUESTION in parsed.rejected
+
+
+def test_wrong_types_reject_the_whole_lookup() -> None:
+    for payload in (
+        '{"provider_lookup": {"name": 42, "abn": null}}',
+        '{"provider_lookup": {"name": null, "abn": "12345"}}',
+        '{"provider_lookup": {"name": null, "abn": "1234567890a"}}',
+        '{"provider_lookup": []}',
+    ):
+        parsed = parse_intent(payload, question="Tell me about Acme Care.")
+        assert parsed.intent is not None
+        assert parsed.intent.provider_lookup is None, payload
+        assert any(reason.startswith("provider_lookup") for reason in parsed.rejected), (
+            payload,
+            parsed.rejected,
+        )
+
+
+def test_a_rejected_lookup_leaves_the_rest_of_the_intent_intact() -> None:
+    payload = (
+        '{"provider_filters": {"postcode": "4101"}, "provider_lookup": '
+        '{"name": "Acme Care", "abn": "99999999999"}}'
+    )
+    parsed = parse_intent(payload, question="Providers in 4101, and tell me about Acme Care.")
+    assert parsed.intent is not None
+    assert parsed.intent.provider_filters == ProviderFilters(postcode="4101")
+    assert parsed.intent.provider_lookup is None
+    assert REJECTION_PROVIDER_ABN_NOT_IN_CONTEXT in parsed.rejected
+
+
+def test_lookup_rejection_of_refuses_an_empty_lookup_turn_for_its_own_reason() -> None:
+    parsed = parse_intent(
+        _lookup_payload("Acme Care", "99999999999"), question="Tell me about them."
+    )
+    assert lookup_rejection_of(parsed) == REJECTION_PROVIDER_ABN_NOT_IN_CONTEXT
+    refusal = pre_execution_refusal(parsed)
+    assert refusal is not None and refusal[0] == REJECTION_PROVIDER_ABN_NOT_IN_CONTEXT
+
+
+def test_a_rejected_lookup_alongside_filters_runs_the_filters() -> None:
+    payload = (
+        '{"provider_filters": {"postcode": "4101"}, "provider_lookup": '
+        '{"name": "Acme Care", "abn": "99999999999"}}'
+    )
+    parsed = parse_intent(payload, question="Providers in 4101, and tell me about Acme Care.")
+    assert lookup_rejection_of(parsed) is None
+    assert pre_execution_refusal(parsed) is None
+
+
+def test_an_ask_level_lookup_only_question_refuses_as_unsupported() -> None:
+    parsed = parse_intent(_lookup_payload("Acme Care", None), question="Tell me about Acme Care.")
+    refusal = pre_execution_refusal(parsed)
+    assert refusal == (
+        REFUSAL_PROVIDER_LOOKUP_UNSUPPORTED,
+        PROVIDER_LOOKUP_UNSUPPORTED_EXPLANATION,
+    )
+
+
+def test_a_decision_request_about_a_provider_still_refuses_as_decision_request() -> None:
+    payload = _json_dump(
+        {"provider_lookup": {"name": "Acme Care", "abn": None}, "decision_request": True}
+    )
+    parsed = parse_intent(payload, question="Is Acme Care any good?")
+    refusal = pre_execution_refusal(parsed)
+    assert refusal is not None and refusal[0] == REFUSAL_DECISION_REQUEST
+
+
+def _json_dump(document: dict[str, object]) -> str:
+    return json.dumps(document)

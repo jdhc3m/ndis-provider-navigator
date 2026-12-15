@@ -34,6 +34,7 @@ from ndis.api.dependencies import DATABASE_URL_ENV, DB_PATH_ENV
 from ndis.application.ask import INTENT_SYSTEM_PROMPT
 from ndis.application.chat import CONTEXTUALISE_SYSTEM_PROMPT
 from ndis.application.extraction import LlmRequest, LlmResult
+from ndis.application.research import ResearchDeps
 from ndis.domain.answer import ClaimedService
 from ndis.domain.catalogue import CellValue
 from ndis.domain.entities import (
@@ -49,6 +50,7 @@ from ndis.domain.extraction import TokenBudget
 from ndis.domain.geo import Coordinates, PostcodeCentroid
 from ndis.domain.locality import Locality, normalise_locality
 from ndis.domain.register import website_domain
+from ndis.domain.research import Finding
 
 REGISTER_HEADER = (
     '"Provider business name","Legal name",ABN,"Head office address",Website,'
@@ -112,6 +114,23 @@ BAD_ROWS = [
 def write_register(path: Path, rows: list[str]) -> Path:
     path.write_text("\n".join([REGISTER_HEADER, *rows]) + "\n", encoding="utf-8-sig")
     return path
+
+
+def research_deps_stub() -> ResearchDeps:
+    """A research-deps stand-in whose every call site fails loudly: for chat tests that
+    never enter the research branch, where a lookup turn would be a bug the test sees."""
+
+    def _fail(*args: object, **kwargs: object) -> object:
+        raise AssertionError("the research branch must not run in this test")
+
+    return ResearchDeps(
+        client=_fail,  # type: ignore[arg-type]
+        providers=_fail,  # type: ignore[arg-type]
+        outlets=_fail,  # type: ignore[arg-type]
+        pages=_fail,  # type: ignore[arg-type]
+        service_search=_fail,  # type: ignore[arg-type]
+        cache=_fail,  # type: ignore[arg-type]
+    )
 
 
 @pytest.fixture
@@ -895,11 +914,154 @@ def chat_intent_payload(**overrides: object) -> str:
         "provider_filters": None,
         "price_query": None,
         "rule_question": None,
+        "provider_lookup": None,
         "decision_request": False,
     }
     for key, value in overrides.items():
-        document[key] = json.loads(value) if key in ("provider_filters", "price_query") else value
+        document[key] = (
+            json.loads(value)
+            if key in ("provider_filters", "price_query", "provider_lookup")
+            else value
+        )
     return json.dumps(document)
+
+
+# --- Research-in-chat fakes (ticket 22) ------------------------------------------------------
+
+RESEARCH_TODAY = date(2026, 12, 14)
+
+# The register providers the research branch of the chat tests resolves against: one
+# unique name and a pair that share one, for the ambiguous pause.
+RESEARCH_UNIQUE = make_provider("90000000001", "Unique Therapy")
+RESEARCH_AMBIG_A = make_provider("90000000002", "Twin Support Services")
+RESEARCH_AMBIG_B = make_provider("90000000003", "Twin Support Services", postcode="4000")
+
+RESEARCH_PAGE_TEXT = "We provide occupational therapy for NDIS participants every day."
+RESEARCH_QUOTE = "We provide occupational therapy for NDIS participants"
+
+# The real ambiguous pair the ticket-22 golden conversation pauses on: two register
+# providers that share the name "Allcare Support Services" (both DECEPTION BAY QLD), so
+# the capture-time candidates and the replay's fixture candidates carry the same ABNs
+# and the golden `choose` id works on both sides.
+RESEARCH_GOLDEN_NAME = "Allcare Support Services"
+RESEARCH_GOLDEN_ABN_A = "56415376149"
+RESEARCH_GOLDEN_ABN_B = "80658514384"
+RESEARCH_GOLDEN_PROVIDERS = (
+    make_provider(RESEARCH_GOLDEN_ABN_A, RESEARCH_GOLDEN_NAME, postcode="4505"),
+    make_provider(RESEARCH_GOLDEN_ABN_B, RESEARCH_GOLDEN_NAME, postcode="4505"),
+)
+
+
+class ResearchChatClient:
+    """One fake client for a whole lookup turn: the rewrite, the intent parse and the
+    per-page extraction all come from canned routes, keyed by the request's system
+    prompt."""
+
+    def __init__(
+        self,
+        rewrite_payload: str,
+        intent_payloads: Mapping[str, str],
+        claims_by_marker: Mapping[str, list[dict[str, object]]],
+    ) -> None:
+        self._rewrite = rewrite_payload
+        self._intents = dict(intent_payloads)
+        self._claims = dict(claims_by_marker)
+        self.extraction_calls: list[str] = []
+
+    def complete(self, request: LlmRequest) -> LlmResult:
+        from ndis.application.extraction import EXTRACTION_SYSTEM_PROMPT
+
+        if request.system == CONTEXTUALISE_SYSTEM_PROMPT:
+            return LlmResult(self._rewrite, 5, 3)
+        if request.system == INTENT_SYSTEM_PROMPT:
+            prefix = "Question: "
+            start = request.user.index(prefix) + len(prefix)
+            question = request.user[start : request.user.index("\n\n", start)]
+            return LlmResult(self._intents[question], 100, 40)
+        if request.system == EXTRACTION_SYSTEM_PROMPT:
+            self.extraction_calls.append(request.user[:60])
+            for marker, claims in self._claims.items():
+                if marker in request.user:
+                    return LlmResult(json.dumps({"claims": claims}), 20, 10)
+            return LlmResult(json.dumps({"claims": []}), 20, 10)
+        raise AssertionError(f"unexpected system prompt: {request.system[:60]!r}")
+
+    @property
+    def budget(self) -> TokenBudget:
+        return TokenBudget(0)
+
+
+class ResearchFakeProviders:
+    """The register rows the research branch resolves against, keyed by ABN and name."""
+
+    def __init__(self, providers: Sequence[Provider]) -> None:
+        self.providers = tuple(providers)
+
+    def find_by_abns(self, abns: Sequence[str]) -> tuple[Provider, ...]:
+        return tuple(provider for provider in self.providers if provider.abn in set(abns))
+
+    def find_by_normalised_name(self, name: str) -> tuple[Provider, ...]:
+        from ndis.domain.entity_resolution import normalise_name
+
+        return tuple(p for p in self.providers if normalise_name(p.business_name) == name)
+
+
+class ResearchFakePages:
+    """Stored pages per ABN; a provider without them has no readable live page."""
+
+    def __init__(self, stored: Mapping[str, Sequence[str]]) -> None:
+        self._stored = {abn: tuple(pages) for abn, pages in stored.items()}
+        self.fetch_calls = 0
+
+    def stored_pages(self, provider_key: str) -> tuple[object, ...]:
+        from ndis.domain.extraction import StoredPage
+
+        return tuple(
+            StoredPage(provider_key, f"https://{provider_key}.example/{index}", None, text)
+            for index, text in enumerate(self._stored.get(provider_key, ()), start=1)
+        )
+
+    def fetch_page(self, provider_key: str, url: str) -> None:
+        self.fetch_calls += 1
+        return None
+
+
+class ResearchFakeOutlets:
+    """No outlets: the dossier's outlet findings come from the real register rows."""
+
+    def outlets_for(self, abns: Sequence[str]) -> dict[str, tuple[object, ...]]:
+        return {}
+
+
+class ResearchFakeSearch:
+    """The catalogue search the price context runs; the given items match everything."""
+
+    def __init__(self, items: Sequence[SupportItem] = ()) -> None:
+        self._items = tuple(items)
+
+    def __call__(self, phrase: str) -> object:
+        from ndis.application.catalogue import ServiceSearchResult
+
+        return ServiceSearchResult(phrase, self._items)
+
+
+class ResearchFakeCache:
+    """An in-memory findings cache, so a second lookup can be served from it."""
+
+    def __init__(self, loaded: Mapping[str, Sequence[Finding]] | None = None) -> None:
+        self._loaded = {abn: tuple(rows) for abn, rows in (loaded or {}).items()}
+        self.saved: dict[str, tuple[Finding, ...]] = {}
+
+    def load(self, abn: str) -> tuple[Finding, ...]:
+        return self._loaded.get(abn, ())
+
+    def save(self, abn: str, findings: Sequence[Finding]) -> None:
+        self.saved[abn] = tuple(findings)
+
+
+def research_claim(service: str, quote: str) -> dict[str, object]:
+    """One extraction claim the fake client answers with."""
+    return {"service": service, "quote": quote, "confidence": 1.0}
 
 
 class ChatFakeClient:

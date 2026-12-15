@@ -15,6 +15,7 @@ import {
   replyFromEvent,
   type StepEvent,
 } from '../api/client'
+import { lookupMessageOf } from '../format'
 import { CHAT_EXAMPLE_QUESTIONS } from '../examples'
 import { AnswerResult } from './AnswerResult'
 import { ChatComposer } from './ChatComposer'
@@ -58,7 +59,8 @@ function threadNotFound(error: unknown): boolean {
 }
 
 /** One stored turn from an answered reply: the answer is required, and the standalone
- * question always names the message it was understood as. */
+ * question always names the message it was understood as. A lookup turn carries the
+ * researched dossier beside its answer. */
 function turnFromReply(message: string, reply: ChatOut): ChatTurnOut | null {
   if (reply.answer === null) {
     return null
@@ -69,6 +71,7 @@ function turnFromReply(message: string, reply: ChatOut): ChatTurnOut | null {
     rewritten: reply.rewritten,
     rewrite_reason: reply.rewrite_reason,
     answer: reply.answer,
+    dossier: reply.dossier,
   }
 }
 
@@ -259,7 +262,7 @@ export function ChatPage({ client, meta }: ChatPageProps) {
   )
 
   const send = useCallback(
-    (text: string) => {
+    (text: string, refresh = false) => {
       const message = text.trim()
       if (
         pending !== null ||
@@ -319,7 +322,7 @@ export function ChatPage({ client, meta }: ChatPageProps) {
           handleStreamError(message, generation, error)
         },
       }
-      client.chatStream(message, threadId, handlers).catch((error: unknown) => {
+      client.chatStream(message, threadId, handlers, refresh).catch((error: unknown) => {
         void recoverBrokenStream(message, threadId, generation, error)
       })
     },
@@ -489,36 +492,51 @@ export function ChatPage({ client, meta }: ChatPageProps) {
       <div role="log" aria-label="Conversation" className="flex flex-col gap-8">
         {turns.length > 0 && (
           <ol className="flex flex-col gap-8">
-            {turns.map((turn, index) => (
-              <li key={`${turn.message}-${index}`} className="flex flex-col gap-4">
-                <UserMessage message={turn.message} />
-                <div className="flex flex-col gap-4">
-                  <AnswerResult
-                    answer={turn.answer}
-                    meta={meta}
-                    onPickExample={setDraft}
-                    onAsk={send}
-                    examples={CHAT_EXAMPLE_QUESTIONS}
-                    understoodExtra={
-                      turn.rewritten ? (
-                        <p className="text-sm text-muted-foreground">
-                          Follow-up understood as{' '}
-                          <span className="font-bold text-foreground">
-                            &ldquo;{turn.standalone_question}&rdquo;
-                          </span>{' '}
-                          — the conversation context was carried over.
-                        </p>
-                      ) : turn.rewrite_reason ? (
-                        <p className="text-sm text-warning">
-                          The follow-up could not be rewritten ({turn.rewrite_reason}), so it was
-                          answered exactly as written.
-                        </p>
-                      ) : null
-                    }
-                  />
-                </div>
-              </li>
-            ))}
+            {turns.map((turn, index) => {
+              const dossier = turn.dossier ?? null
+              return (
+                <li key={`${turn.message}-${index}`} className="flex flex-col gap-4">
+                  <UserMessage message={turn.message} />
+                  <div className="flex flex-col gap-4">
+                    <AnswerResult
+                      answer={turn.answer}
+                      meta={meta}
+                      onPickExample={setDraft}
+                      onAsk={send}
+                      examples={CHAT_EXAMPLE_QUESTIONS}
+                      dossier={dossier}
+                      busy={pending !== null}
+                      onRefreshDossier={
+                        dossier
+                          ? () => {
+                              send(lookupMessageOf(dossier), true)
+                            }
+                          : undefined
+                      }
+                      onProviderAsk={(abn, name) => {
+                        send(`Tell me about ${name} (ABN ${abn}).`)
+                      }}
+                      understoodExtra={
+                        turn.rewritten ? (
+                          <p className="text-sm text-muted-foreground">
+                            Follow-up understood as{' '}
+                            <span className="font-bold text-foreground">
+                              &ldquo;{turn.standalone_question}&rdquo;
+                            </span>{' '}
+                            — the conversation context was carried over.
+                          </p>
+                        ) : turn.rewrite_reason ? (
+                          <p className="text-sm text-warning">
+                            The follow-up could not be rewritten ({turn.rewrite_reason}), so it was
+                            answered exactly as written.
+                          </p>
+                        ) : null
+                      }
+                    />
+                  </div>
+                </li>
+              )
+            })}
           </ol>
         )}
         {pending !== null && <PendingTurn message={pending} steps={liveSteps} />}
@@ -671,9 +689,11 @@ interface PendingQuestionProps {
 }
 
 /** The question a paused turn waits on, as the assistant's message with one button per
- * option. The buttons go away once the turn is answered (the chosen option then reads
- * as the user's message) or dropped (a new message handled as a normal turn). */
+ * option — which place the user meant (ticket 18) or which provider (ticket 22). The
+ * buttons go away once the turn is answered (the chosen option then reads as the user's
+ * message) or dropped (a new message handled as a normal turn). */
 function PendingQuestion({ pending, busy, onChoose }: PendingQuestionProps) {
+  const isProvider = pending.kind === 'choose_provider'
   return (
     <div
       role="status"
@@ -683,13 +703,17 @@ function PendingQuestion({ pending, busy, onChoose }: PendingQuestionProps) {
       <p className="text-base font-bold text-primary">{pending.question}</p>
       {pending.reason !== null && (
         <p className="text-sm text-warning">
-          That answer named none of the options — pick one of the places below, or send a new
-          message to drop the question.
+          That answer named none of the options — pick one of the{' '}
+          {isProvider ? 'providers' : 'places'} below, or send a new message to drop the question.
         </p>
       )}
       <div
         role="group"
-        aria-label="The places the question could mean"
+        aria-label={
+          isProvider
+            ? 'The providers the question could mean'
+            : 'The places the question could mean'
+        }
         className="flex flex-wrap gap-3"
       >
         {pending.options.map((option) => (

@@ -95,8 +95,8 @@ conversations:
     filters: {"locality": "Paddington", "group": "Plan Management", "state": "QLD"}
   - message: "only the approved ones"
     filters: {"locality": "Paddington", "group": "Plan Management", "state": "QLD", "status": "Approved"}
-  - message: "what about New Farm?"
-    filters: {"locality": "New Farm", "group": "Plan Management", "state": "QLD", "status": "Approved"}
+  - message: "Which approved providers in New Farm are registered for Community Nursing Care?"
+    filters: {"locality": "New Farm", "group": "Community Nursing Care", "status": "Approved"}
 - id: service_switch
   turns:
   - message: "What is the price limit for support coordination?"
@@ -125,14 +125,40 @@ conversations:
   - message: "plan managers in Paddington"
     filters: {"locality": "Paddington", "group": "Plan Management"}
     choose: "qld-4064"
-  - message: "only the approved ones"
+  - message: "just the approved Plan Management ones"
     filters: {"locality": "Paddington", "group": "Plan Management", "status": "Approved"}
+    choose: "qld-4064"
 - id: ambiguous_place_with_price
   turns:
-  - message: "what does physiotherapy cost per hour in Paddington?"
+  - message: "What does physiotherapy cost per hour in Paddington, and which providers are in Paddington?"
     filters: {"locality": "Paddington"}
     service: "physiotherapy"
     service_state: null
     choose: "nsw-2021"
   - message: "okay, and what are the rules for short notice cancellations?"
     rule_contains: "cancellation"
+# The ticket-22 lookup conversations: a provider looked up by position in the previous
+# answer's page, an ambiguous name that pauses on the choose-provider question (the
+# golden choice is one of the register's own ABNs, the same options the replay's fixture
+# register offers), and a refused opinion about the provider the previous turn showed.
+# The lookup expectation pins the parsed provider_lookup; the dossier itself is not
+# compared (its content depends on the register and the page store, not the model).
+- id: research_by_position
+  turns:
+  - message: "Which providers have an outlet in postcode 4101?"
+    filters: {"postcode": "4101"}
+  - message: "tell me about the second one"
+    lookup: {"name": "BEE COS WE CARE DISABILITY SERVICES PTY LTD", "abn": "52605080902"}
+- id: research_ambiguous_name
+  turns:
+  - message: "Tell me about Allcare Support Services."
+    lookup: {"name": "Allcare Support Services", "abn": null}
+    choose: "56415376149"
+  - message: "what do the NDIS pricing arrangements say about travel time claims?"
+    rule_contains: "travel"
+- id: research_refused_opinion
+  turns:
+  - message: "Which providers have an outlet in postcode 4101?"
+    filters: {"postcode": "4101"}
+  - message: "is the second one any good? Should I choose them for my plan?"
+    refusal: decision_request

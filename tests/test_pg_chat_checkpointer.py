@@ -45,6 +45,7 @@ from tests.conftest import (
     ChatFakeEvidence,
     LocalityDirectoryStub,
     chat_intent_payload,
+    research_deps_stub,
 )
 
 FIRST_QUESTION = "providers in postcode 4101"
@@ -92,6 +93,8 @@ def make_deps(
             service_search=SearchSupportItems(catalogue),
         ),
         answer_to_json=lambda answer: AskOut.from_result(answer).model_dump(mode="json"),
+        research_deps=research_deps_stub(),
+        dossier_to_json=lambda dossier: {"abn": dossier.abn},
     )
 
 
@@ -303,6 +306,7 @@ def test_chat_thread_survives_a_process_restart_through_the_endpoints(
         {FIRST_QUESTION: FIRST_INTENT, NARROWED_QUESTION: NARROWED_INTENT},
     )
     monkeypatch.setattr(dependencies, "question_llm_client", lambda: fake)
+    monkeypatch.setattr(dependencies, "research_llm_client", lambda: fake)
     with TestClient(create_app()) as api:
         first = api.post("/chat", json={"message": FIRST_QUESTION})
         assert first.status_code == 200

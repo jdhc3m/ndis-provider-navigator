@@ -19,6 +19,16 @@ export {
   TURN_1,
   TURN_2,
 } from './chat'
+export {
+  DOSSIER,
+  DOSSIER_LIMIT_HIT,
+  DOSSIER_NO_WEBSITE,
+  PENDING_PROVIDER,
+  REPLY_DOSSIER,
+  REPLY_DOSSIER_CACHED,
+  REPLY_NOT_ON_REGISTER,
+  REPLY_PROVIDER_PENDING,
+} from './dossier'
 export { EMPTY } from './empty'
 export { LOCALITY } from './locality'
 export { META, META_UNCONFIGURED } from './meta'

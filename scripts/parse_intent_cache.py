@@ -56,6 +56,7 @@ def main() -> int:
     questions += [case.question for case in golden.locality_cases]
     questions += [case.question for case in golden.service_cases]
     questions += [case.question for case in golden.refusal_cases]
+    questions += [case.question for case in golden.lookup_cases]
     existing: dict[str, str] = {}
     if args.only and CACHE.is_file():
         existing = read_intent_cache(CACHE)
