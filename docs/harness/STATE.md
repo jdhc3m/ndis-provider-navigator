@@ -784,7 +784,7 @@ updated. Facts the Builder of ticket 09 needs:
   with the owner (ticket 35). Gates-are-the-review (deterministic conveyor).
 
 - Ticket 22 — Research inside the chat: routing, subgraph and the dossier card (issue
-  #61, PR pending at write time). Note:
+  #61, PR #102, squash `8ef72ab`). Note:
   `docs/learning/22-research-in-chat.md`. `Intent` gains `provider_lookup
   {name, abn}`; the chat graph routes it to the ticket 21 research graph as a
   `checkpointer=False` subgraph inside one node, and an ambiguous name interrupts
@@ -826,9 +826,9 @@ updated. Facts the Builder of ticket 09 needs:
 
 ## In progress
 
-- Ticket 22 (issue #61, research in the chat) is on branch
-  `ticket/22-research-in-chat`, PR pending at write time. Ticket 20 stays
-  closed (superseded by merged ticket 38). The Postgres migration epic is
+- None. The LangGraph chain's next tickets are 23 (ABN Lookup) and 24
+  (model-chosen tools) — both unstarted. Ticket 20 stays closed (superseded by
+  merged ticket 38). The Postgres migration epic is
   complete on the code side: ticket 40 (#92, cutover) merged — server
   deployments set `NDIS_SERVER=1`, require `NDIS_DATABASE_URL` (fail-fast
   at startup), and one URL drives the app tables, the pgvector rule index
