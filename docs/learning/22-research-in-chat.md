@@ -1,6 +1,6 @@
 # 22 — Research inside the chat: routing, subgraph and the dossier card
 
-Date: 2026-12-15. Issue #61, PR pending. Previous: [21 — provider research graph](21-research-graph.md).
+Date: 2026-12-15. Issue #61, [PR #102](https://github.com/jdhc3m/ndis-provider-navigator/pull/102). Previous: [21 — provider research graph](21-research-graph.md).
 
 ## What we built
 
