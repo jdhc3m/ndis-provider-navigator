@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react'
 
-import type { AskOut, MetaOut } from '../api/client'
+import type { AskOut, DossierOut, MetaOut } from '../api/client'
 import { EXAMPLE_QUESTIONS } from '../examples'
+import { DossierCard } from './DossierCard'
 import { HowBuilt } from './HowBuilt'
 import { IntentRow } from './IntentRow'
 import { PriceLimitCard } from './PriceLimitCard'
@@ -22,11 +23,20 @@ interface AnswerResultProps {
   /** A line shown above the intent row — the chat's "understood as a follow-up about"
    * disclosure; the search page passes nothing. */
   understoodExtra?: ReactNode
+  /** The researched provider of a chat lookup turn (ticket 22): the dossier card
+   * replaces the provider/pricing columns, which a research answer leaves empty. */
+  dossier?: DossierOut | null
+  /** The dossier's refresh action: re-runs the research with the refresh flag. */
+  onRefreshDossier?: (() => void) | undefined
+  /** The provider card's "tell me about" action: sends the lookup as a chat message. */
+  onProviderAsk?: ((abn: string, name: string) => void) | undefined
+  /** True while a turn is in flight, which disables the dossier's refresh button. */
+  busy?: boolean
 }
 
 /** The full display of one answer: the "Understood as" row, the provider and pricing
- * columns (or the refusal banner), and "How this answer was built". Shared by the
- * search page and by every assistant reply in the chat. */
+ * columns (or the refusal banner, or the researched dossier), and "How this answer was
+ * built". Shared by the search page and by every assistant reply in the chat. */
 export function AnswerResult({
   answer,
   meta,
@@ -34,6 +44,10 @@ export function AnswerResult({
   onAsk,
   examples = EXAMPLE_QUESTIONS,
   understoodExtra,
+  dossier = null,
+  onRefreshDossier,
+  onProviderAsk,
+  busy = false,
 }: AnswerResultProps) {
   const servicePrices = answer.service_prices ?? null
   const hasRightColumn =
@@ -55,9 +69,23 @@ export function AnswerResult({
       />
       {answer.refused ? (
         <RefusalBanner answer={answer} />
+      ) : dossier ? (
+        <DossierCard
+          dossier={dossier}
+          cached={answer.steps.some(
+            (step) => step.kind === 'resolve_provider' && step.output_summary.startsWith('cached'),
+          )}
+          busy={busy}
+          onRefresh={onRefreshDossier ?? (() => undefined)}
+        />
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[3fr_2fr]">
-          <ProvidersColumn answer={answer} onPickExample={onPickExample} examples={examples} />
+          <ProvidersColumn
+            answer={answer}
+            onPickExample={onPickExample}
+            examples={examples}
+            onProviderAsk={onProviderAsk}
+          />
           <aside aria-label="Pricing" className="flex flex-col gap-6">
             {answer.price && <PriceLimitCard price={answer.price} />}
             {servicePrices && <ServicePriceCard prices={servicePrices} />}

@@ -331,6 +331,13 @@ def test_the_capture_builder_runs_at_the_served_provider_limit(
     monkeypatch.setattr(capture_module, "support_item_repository", lambda: object())
     monkeypatch.setattr(capture_module, "claim_evidence_source", lambda: object())
     monkeypatch.setattr(capture_module, "locality_resolver", lambda: object())
+    # The ticket 22 research wiring must not touch the real stores either: the default
+    # paths would create data/ndis.db as a side effect and un-skip the data-backed
+    # golden suites on a later data-less run (the ticket 09 lesson again).
+    monkeypatch.setattr(capture_module, "outlet_reader", lambda: object())
+    monkeypatch.setattr(capture_module, "research_page_store", lambda: object())
+    monkeypatch.setattr(capture_module, "research_findings_cache", lambda: object())
+    monkeypatch.setattr(capture_module, "research_ttl_days", lambda: 30)
     capture_deps = capture_module.build_capture_deps(_DummyClient())
     assert capture_deps.ask_deps.provider_limit == ASK_PROVIDER_LIMIT
 

@@ -100,6 +100,7 @@ def test_ask_returns_the_combined_answer(
             },
             "price_query": None,
             "rule_question": None,
+            "provider_lookup": None,
             "decision_request": False,
             "parse_rejections": [],
         },

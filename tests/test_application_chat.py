@@ -5,16 +5,22 @@ thread-cap rule."""
 import json
 from typing import Any
 
-from ndis.application.ask import AskDeps
+from ndis.application.ask import AskDeps, Step
 from ndis.application.chat import (
     CONTEXTUALISE_SYSTEM_PROMPT,
     MAX_TURNS_PER_THREAD,
+    PENDING_KIND_CHOOSE_LOCALITY,
+    PENDING_KIND_CHOOSE_PROVIDER,
     RECENT_TURNS_FOR_REWRITE,
     ChatDeps,
     contextualise_prompt,
     contextualise_stage,
     locality_choice_of,
     locality_pending_question,
+    pending_question_of,
+    provider_pending_question,
+    research_turn_answer,
+    thread_abns,
     thread_is_full,
     thread_turns,
     turn_document,
@@ -23,7 +29,10 @@ from ndis.application.chat import (
 from ndis.application.extraction import LlmRequest, LlmResult
 from ndis.domain.chat import REWRITE_NOT_JSON
 from ndis.domain.extraction import TokenBudget
+from ndis.domain.intent import Intent, ParsedIntent, ProviderLookup
 from ndis.domain.locality import Locality, resolve_locality
+from ndis.domain.research import ResearchCandidate
+from tests.conftest import research_deps_stub
 
 
 class RecordingClient:
@@ -77,6 +86,8 @@ def deps(client: RecordingClient) -> ChatDeps:
             service_search=Unused(),  # type: ignore[arg-type]
         ),
         answer_to_json=lambda answer: {},  # never called by the rewrite stage
+        research_deps=research_deps_stub(),
+        dossier_to_json=lambda dossier: {"abn": dossier.abn},
     )
 
 
@@ -147,6 +158,7 @@ def test_the_stored_turn_document_is_json_plain() -> None:
         "rewritten": True,
         "rewrite_reason": None,
         "answer": answer,
+        "dossier": None,
     }
     json.dumps(document)  # JSON-plain: serialises without a custom encoder
 
@@ -187,3 +199,84 @@ def test_the_resume_answer_is_valid_only_against_the_offered_options() -> None:
     assert locality_choice_of("QLD 4064", resolution) is None  # the label is not the id
     assert locality_choice_of("qld-9999", resolution) is None
     assert locality_choice_of(None, resolution) is None
+
+
+# --- Provider lookup turns (ticket 22) -------------------------------------------------------
+
+
+def test_thread_abns_collect_what_the_conversation_showed() -> None:
+    turns = [
+        turn_document(
+            "first",
+            "first",
+            False,
+            None,
+            {
+                "providers": [
+                    {"abn": "10000000001", "business_name": "Alpha"},
+                    {"abn": "10000000002", "business_name": "Beta"},
+                ]
+            },
+        ),  # fmt: skip
+        turn_document("second", "second", False, None, {"providers": []}),
+    ]
+    assert thread_abns(turns) == frozenset({"10000000001", "10000000002"})
+    assert thread_abns([]) == frozenset()
+
+
+def test_provider_pending_question_offers_the_candidates() -> None:
+    payload = provider_pending_question(
+        [
+            ResearchCandidate("10000000001", "Alpha Care", suburb="WEST END", state="QLD"),
+            ResearchCandidate("10000000002", "Alpha Care", suburb=None, state=None),
+        ]
+    )
+    assert payload["kind"] == PENDING_KIND_CHOOSE_PROVIDER
+    assert payload["question"] == "Which provider do you mean?"
+    assert payload["options"] == [
+        {"id": "10000000001", "label": "Alpha Care (10000000001) — WEST END, QLD"},
+        {"id": "10000000002", "label": "Alpha Care (10000000002)"},
+    ]
+
+
+def test_pending_question_of_accepts_both_kinds() -> None:
+    class Interrupt:
+        def __init__(self, value: object) -> None:
+            self.value = value
+
+    assert (
+        pending_question_of([Interrupt({"kind": PENDING_KIND_CHOOSE_PROVIDER})]),
+        pending_question_of([Interrupt({"kind": PENDING_KIND_CHOOSE_LOCALITY})]),
+        pending_question_of([Interrupt({"kind": "other"})]),
+    ) == (
+        {"kind": PENDING_KIND_CHOOSE_PROVIDER},
+        {"kind": PENDING_KIND_CHOOSE_LOCALITY},
+        None,
+    )
+
+
+def test_research_turn_answer_maps_the_run_outcomes() -> None:
+    from ndis.application.research import ResearchResult
+    from ndis.domain.research import ResearchStatus
+
+    parsed = ParsedIntent(Intent(provider_lookup=ProviderLookup(name="Alpha")), ())
+    step = Step("intent_parse", "q", "provider_lookup", 5)
+
+    researched = research_turn_answer(
+        "Tell me about Alpha.",
+        parsed,
+        ResearchResult("Alpha", ResearchStatus.RESEARCHED.value),
+        [step],
+    )
+    assert researched.refused is False
+    assert researched.steps == (step,)
+
+    missing = research_turn_answer(
+        "Tell me about Alpha.",
+        parsed,
+        ResearchResult("Alpha", ResearchStatus.NOT_ON_REGISTER.value),
+        [step],
+    )
+    assert missing.refused is True
+    assert missing.reason == ResearchStatus.NOT_ON_REGISTER.value
+    assert missing.explanation is not None

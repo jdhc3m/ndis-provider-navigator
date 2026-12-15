@@ -76,6 +76,17 @@ in the rewrite prompt, and the existing refusals run downstream of the rewritten
 question. `GET /chat/{thread_id}` returns the stored turns so a page can restore a
 conversation; a thread holds at most 50 turns.
 
+**A provider-lookup turn runs the research graph inside the conversation (ticket 22):**
+"Tell me about &lt;provider&gt;" (or "tell me about the second one" — the rewrite names
+the provider and its ABN from the page the previous turn showed) routes to the research
+graph as a subgraph and streams its live progress notes into the chat. The answer gains
+an optional `dossier` — register facts, verbatim website quotes, catalogue price limits
+and neutral flags — and an ambiguous name pauses with a choose-provider question whose
+options are the register matches (business name, suburb, state, ABN); the resume
+re-enters the subgraph with the chosen ABN. An ABN is accepted only when its digits
+appear in the message or a provider shown earlier in the thread carried it — the model
+never supplies one from memory — and an invalid option re-asks the same question.
+
 **The chat memory is durable when the app is served from Postgres, and the mode is
 visible:** `NDIS_DATABASE_URL` (the Cloud SQL migration, ticket 38) stores every
 conversation in the database — threads survive restarts (`GET /meta` reports
@@ -330,6 +341,13 @@ Honest list; nothing here should be assumed from the demo:
 - Region names and other area words — "Gold Coast", "Sunshine Coast", "northside", LGA or
   SA4 names are not understood as locations; only suburb names (the postcode CSV's
   `Delivery Area` localities), postcodes, states and the Brisbane-area flag are.
+- ABN Lookup — provider research resolves against the NDIS register snapshot only; an
+  ABN that is not on it is "not on register", not looked up at the ABR.
+- Model-chosen tools — the intent parse labels the turn (search, price, rule, provider
+  lookup) and code picks the branch; the model never chooses which tools to call.
+- Provider research limits — one provider per turn, no side-by-side comparison, no
+  score or ranking in the dossier, and no dossier export; the dossier is the chat
+  card and the `POST /research` reply.
 - Typo correction and "did you mean" suggestions — a suburb name is matched on its
   normalised spelling only; a misspelling is reported as unknown rather than guessed.
 - Fuzzy vector name match — provider names are matched exactly (domain, normalised name,

@@ -5,7 +5,7 @@ id, unknown thread, full thread, resume with nothing pending)."""
 
 import threading
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -35,14 +35,25 @@ from ndis.application.catalogue import GetPriceLimit, SearchSupportItems
 from ndis.application.chat import MAX_TURNS_PER_THREAD, ChatDeps
 from ndis.application.extraction import LlmError, LlmRequest, LlmResult
 from ndis.application.providers import ListProviders, LocalityResolver
+from ndis.application.research import ResearchDeps
 from ndis.domain.locality import Locality
 from tests.conftest import (
+    RESEARCH_PAGE_TEXT,
+    RESEARCH_QUOTE,
+    RESEARCH_UNIQUE,
     SEED_PROVIDERS,
     SEED_SUPPORT_ITEMS,
     ChatFakeClient,
     ChatFakeEvidence,
     LocalityDirectoryStub,
+    ResearchChatClient,
+    ResearchFakeCache,
+    ResearchFakeOutlets,
+    ResearchFakePages,
+    ResearchFakeProviders,
+    ResearchFakeSearch,
     chat_intent_payload,
+    research_deps_stub,
 )
 
 FIRST_QUESTION = "providers in postcode 4101"
@@ -79,14 +90,24 @@ def make_api(
     intent_payloads: Mapping[str, str],
     *,
     localities: Sequence[Locality] = (),
-) -> tuple[TestClient, ChatFakeClient]:
+    research: tuple[ResearchDeps, Callable[[object], dict]] | None = None,
+) -> tuple[TestClient, ChatFakeClient | ResearchChatClient]:
     """A TestClient whose /chat endpoints run a real chat graph over the temp
-    repositories, with the fake model client and its own fresh checkpointer."""
-    fake = ChatFakeClient(rewrite_payload, intent_payloads)
+    repositories, with the fake model client and its own fresh checkpointer. When
+    ``research`` carries a ``(research_deps, dossier_to_json)`` pair the lookup branch
+    runs the real research graph over them; otherwise it must never run."""
+    fake: ChatFakeClient | ResearchChatClient
+    if research is None:
+        fake = ChatFakeClient(rewrite_payload, intent_payloads)
+        research_deps_obj = research_deps_stub()
+        dossier_json_fn: Callable[[object], dict] = lambda dossier: {"abn": dossier.abn}  # noqa: E731
+    else:
+        research_deps_obj, dossier_json_fn = research
+        fake = ResearchChatClient(rewrite_payload, intent_payloads, {})
     deps = ChatDeps(
-        client=fake,
+        client=fake,  # type: ignore[arg-type]
         ask_deps=AskDeps(
-            client=fake,
+            client=fake,  # type: ignore[arg-type]
             providers=ListProviders(providers),
             catalogue=GetPriceLimit(catalogue),
             rule_answerer=MissingIndexRuleAnswerer(),
@@ -95,6 +116,8 @@ def make_api(
             service_search=SearchSupportItems(catalogue),
         ),
         answer_to_json=lambda answer: _answer_json(answer),
+        research_deps=research_deps_obj,  # type: ignore[arg-type]
+        dossier_to_json=dossier_json_fn,  # type: ignore[arg-type]
     )
     saver = InMemorySaver()
     app = create_app()
@@ -314,6 +337,8 @@ def test_an_upstream_model_failure_is_a_502(repos, monkeypatch: pytest.MonkeyPat
             service_search=SearchSupportItems(catalogue),
         ),
         answer_to_json=lambda answer: _answer_json(answer),
+        research_deps=research_deps_stub(),
+        dossier_to_json=lambda dossier: {"abn": dossier.abn},
     )
     app = create_app()
     app.dependency_overrides[dependencies.chat_graph] = lambda: build_chat_graph(
@@ -336,6 +361,7 @@ def test_the_real_dependency_wiring_builds_the_chat_graph(
     monkeypatch.setenv(dependencies.PAGES_DIR_ENV, str(tmp_path / "pages"))
     monkeypatch.setenv(dependencies.RULE_INDEX_PATH_ENV, str(tmp_path / "absent-index.db"))
     monkeypatch.setattr(dependencies, "question_llm_client", lambda: _UnusedClient())
+    monkeypatch.setattr(dependencies, "research_llm_client", lambda: _UnusedClient())
     deps = dependencies.chat_deps(
         dependencies.list_providers_use_case(
             dependencies.provider_repository(), dependencies.postcode_centroids()
@@ -344,6 +370,11 @@ def test_the_real_dependency_wiring_builds_the_chat_graph(
         dependencies.claim_evidence_source(),
         dependencies.locality_resolver(),
         dependencies.search_support_items_use_case(dependencies.support_item_repository()),
+        dependencies.research_deps(
+            dependencies.provider_repository(),
+            dependencies.outlet_reader(),
+            dependencies.search_support_items_use_case(dependencies.support_item_repository()),
+        ),
     )
     graph = dependencies.chat_graph(deps)
     assert graph.checkpointer is dependencies.chat_checkpointer()
@@ -703,3 +734,115 @@ def test_two_overlapping_resumes_answer_exactly_once(
     restored = client.get(f"/chat/{thread_id}").json()
     assert [turn["message"] for turn in restored["turns"]] == [AMBIGUOUS_QUESTION]
     assert restored["pending"] is None
+
+
+# --- Provider lookup over the API (ticket 22) ------------------------------------------------
+
+LOOKUP_QUESTION = "Tell me about Unique Therapy."
+LOOKUP_INTENT = chat_intent_payload(provider_lookup='{"name": "Unique Therapy", "abn": null}')
+
+
+def make_research_api(
+    repos, cache: ResearchFakeCache | None = None
+) -> tuple[TestClient, ResearchChatClient]:
+    """The API with the research branch wired for real over the conftest fakes."""
+    providers, catalogue = repos
+    claims = {
+        RESEARCH_PAGE_TEXT: [
+            {"service": "occupational_therapy", "quote": RESEARCH_QUOTE, "confidence": 1.0}
+        ]
+    }
+    fake = ResearchChatClient(
+        f'{{"standalone_question": "{LOOKUP_QUESTION}"}}',
+        {LOOKUP_QUESTION: LOOKUP_INTENT},
+        claims,
+    )
+    research_deps = ResearchDeps(
+        client=fake,
+        providers=ResearchFakeProviders([RESEARCH_UNIQUE]),
+        outlets=ResearchFakeOutlets(),
+        pages=ResearchFakePages({RESEARCH_UNIQUE.abn: (RESEARCH_PAGE_TEXT,)}),
+        service_search=ResearchFakeSearch(),
+        cache=cache or ResearchFakeCache(),
+    )
+    client, _ = make_api(
+        providers,
+        catalogue,
+        f'{{"standalone_question": "{LOOKUP_QUESTION}"}}',
+        {LOOKUP_QUESTION: LOOKUP_INTENT},
+        research=(research_deps, _dossier_json),
+    )
+    return client, fake
+
+
+def _dossier_json(dossier: object) -> dict:
+    from ndis.api.schemas import DossierOut
+
+    return DossierOut.from_dossier(dossier).model_dump(mode="json")  # type: ignore[arg-type]
+
+
+def test_a_lookup_turn_answers_with_the_dossier(repos) -> None:
+    client, _ = make_research_api(repos)
+    body = client.post("/chat", json={"message": LOOKUP_QUESTION}).json()
+    assert body["status"] == "answered"
+    assert body["dossier"] is not None
+    assert body["dossier"]["abn"] == RESEARCH_UNIQUE.abn
+    assert body["dossier"]["business_name"] == "Unique Therapy"
+    assert body["answer"]["refused"] is False
+    # The card's price rows come from the catalogue and are marked as such.
+    for group in body["dossier"]["prices"]:
+        assert group["label"] and group["phrase"]
+
+
+def test_get_restores_the_dossier_of_a_lookup_turn(repos) -> None:
+    client, _ = make_research_api(repos)
+    thread_id = client.post("/chat", json={"message": LOOKUP_QUESTION}).json()["thread_id"]
+    restored = client.get(f"/chat/{thread_id}").json()
+    assert restored["turns"][0]["dossier"]["abn"] == RESEARCH_UNIQUE.abn
+
+
+def test_the_refresh_flag_reaches_the_research_run(repos) -> None:
+    cache = ResearchFakeCache()
+    client, _ = make_research_api(repos, cache=cache)
+    thread_id = client.post("/chat", json={"message": LOOKUP_QUESTION}).json()["thread_id"]
+    assert RESEARCH_UNIQUE.abn in cache.saved
+    body = client.post(
+        "/chat",
+        json={"message": LOOKUP_QUESTION, "thread_id": thread_id, "refresh": True},
+    ).json()
+    assert body["status"] == "answered"
+    assert body["dossier"]["abn"] == RESEARCH_UNIQUE.abn
+
+
+def test_the_dossier_converter_produces_the_api_shape() -> None:
+    """The composition root's dossier converter is the DossierOut shape, checked here so
+    the API function has a test reference like every other one."""
+    from datetime import date
+
+    from ndis.api.dependencies import dossier_json
+    from ndis.domain.research import Dossier, Finding, FindingSource
+
+    dossier = Dossier(
+        abn=RESEARCH_UNIQUE.abn,
+        business_name=RESEARCH_UNIQUE.business_name,
+        registration_status="Approved",
+        registration_expires_on=date(2028, 1, 1),
+        findings=(
+            Finding(
+                RESEARCH_UNIQUE.abn,
+                FindingSource.REGISTER,
+                "status",
+                "Approved",
+                date(2026, 12, 14),
+            ),
+        ),
+        flags=(),
+        services=(),
+        prices=(),
+        caveat=None,
+        limits_hit=None,
+        observed_at=date(2026, 12, 14),
+    )
+    document = dossier_json(dossier)
+    assert document["abn"] == RESEARCH_UNIQUE.abn
+    assert document["findings"][0]["source"] == "register"

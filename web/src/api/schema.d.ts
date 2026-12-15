@@ -308,6 +308,7 @@ export interface components {
          */
         AnswerEvent: {
             answer?: components["schemas"]["AskOut"] | null;
+            dossier?: components["schemas"]["DossierOut"] | null;
             pending?: components["schemas"]["PendingOut"] | null;
             /** Rewrite Reason */
             rewrite_reason?: string | null;
@@ -368,6 +369,7 @@ export interface components {
             parse_rejections: string[];
             price_query: components["schemas"]["AskPriceQueryOut"] | null;
             provider_filters: components["schemas"]["AskIntentFiltersOut"] | null;
+            provider_lookup?: components["schemas"]["AskProviderLookupOut"] | null;
             /** Rule Question */
             rule_question: string | null;
         };
@@ -422,6 +424,18 @@ export interface components {
             service: string | null;
             /** State */
             state: string | null;
+        };
+        /**
+         * AskProviderLookupOut
+         * @description The provider the intent parse singled out for research: the name as the question
+         *     wrote it and/or its 11-digit ABN, both verified against what the question states or
+         *     the conversation has already shown.
+         */
+        AskProviderLookupOut: {
+            /** Abn */
+            abn: string | null;
+            /** Name */
+            name: string | null;
         };
         /**
          * AskProviderOut
@@ -485,11 +499,18 @@ export interface components {
          * ChatIn
          * @description One message in a conversation. ``thread_id`` continues a thread the server
          *     created earlier (a UUID it issued on a previous answer); ``null`` starts a new one
-         *     and the answer names it. A client-sent id must be a UUID.
+         *     and the answer names it. A client-sent id must be a UUID. ``refresh`` asks a
+         *     provider-lookup turn to re-run its research instead of serving a fresh findings
+         *     cache (the dossier card's refresh action).
          */
         ChatIn: {
             /** Message */
             message: string;
+            /**
+             * Refresh
+             * @default false
+             */
+            refresh: boolean;
             /** Thread Id */
             thread_id?: string | null;
         };
@@ -509,12 +530,14 @@ export interface components {
          * @description One turn's result: the thread to keep sending, the standalone question the
          *     follow-up was understood as (equal to the message on a first turn, or when a bad
          *     rewrite fell back to it), and — when the turn completed — the answer in the /ask
-         *     shape. A turn that stopped to ask which place the user meant instead returns
+         *     shape. A provider-lookup turn's answer carries the researched ``dossier``. A turn
+         *     that stopped to ask which place or which provider the user meant instead returns
          *     ``status: "needs_input"`` with ``pending`` set and no answer; resuming it with
          *     ``POST /chat/{thread_id}/resume`` finishes the same turn.
          */
         ChatOut: {
             answer?: components["schemas"]["AskOut"] | null;
+            dossier?: components["schemas"]["DossierOut"] | null;
             pending?: components["schemas"]["PendingOut"] | null;
             /** Rewrite Reason */
             rewrite_reason?: string | null;
@@ -559,9 +582,11 @@ export interface components {
          * ChatTurnOut
          * @description One stored conversation turn: the user's message, the standalone question it was
          *     understood as (the rewrite disclosure included), and the answer in the /ask shape.
+         *     ``dossier`` carries the provider research a lookup turn produced.
          */
         ChatTurnOut: {
             answer: components["schemas"]["AskOut"];
+            dossier?: components["schemas"]["DossierOut"] | null;
             /** Message */
             message: string;
             /** Rewrite Reason */
@@ -737,6 +762,7 @@ export interface components {
          */
         NeedsInputEvent: {
             answer?: components["schemas"]["AskOut"] | null;
+            dossier?: components["schemas"]["DossierOut"] | null;
             pending?: components["schemas"]["PendingOut"] | null;
             /** Rewrite Reason */
             rewrite_reason?: string | null;
@@ -762,9 +788,11 @@ export interface components {
         };
         /**
          * PendingOut
-         * @description The question a paused turn is waiting on: which place the user meant, with one
-         *     option per candidate. ``reason`` is set when the last resume answer named none of
-         *     the options (the question is asked again with the same options).
+         * @description The question a paused turn is waiting on: which place the user meant (kind
+         *     ``choose_locality``) or which provider (kind ``choose_provider``, raised inside the
+         *     research subgraph), with one option per candidate. ``reason`` is set when the last
+         *     resume answer named none of the options (the question is asked again with the same
+         *     options).
          */
         PendingOut: {
             /** Kind */

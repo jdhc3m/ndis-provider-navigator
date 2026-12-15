@@ -34,6 +34,7 @@ from tests.conftest import (
     LocalityDirectoryStub,
     chat_intent_payload,
     make_support_item,
+    research_deps_stub,
 )
 
 # The catalogue row the price section needs: the seeds' three items name none of the
@@ -86,6 +87,8 @@ def make_deps(
                 service_search=service_search or SearchSupportItems(catalogue),
             ),
             answer_to_json=lambda answer: AskOut.from_result(answer).model_dump(mode="json"),
+            research_deps=research_deps_stub(),
+            dossier_to_json=lambda dossier: {"abn": dossier.abn},
         ),
         client,
     )
@@ -321,6 +324,8 @@ def test_the_committed_diagram_matches_the_graph() -> None:
             service_search=_NoCalls(),  # type: ignore[arg-type]
         ),
         answer_to_json=_NoCalls(),  # type: ignore[arg-type]
+        research_deps=research_deps_stub(),
+        dossier_to_json=_NoCalls(),  # type: ignore[arg-type]
     )
     assert text[start:end] == build_chat_graph(deps).get_graph().draw_mermaid()
 
@@ -496,6 +501,8 @@ def test_the_price_section_runs_once_across_pause_and_resume(repos) -> None:
                 service_search=search,  # type: ignore[arg-type]
             ),
             answer_to_json=lambda answer: AskOut.from_result(answer).model_dump(mode="json"),
+            research_deps=research_deps_stub(),
+            dossier_to_json=lambda dossier: {"abn": dossier.abn},
         )
     )
     config = {"configurable": {"thread_id": "t1"}}

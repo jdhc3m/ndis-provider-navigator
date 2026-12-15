@@ -31,6 +31,11 @@ refusal_recall: 1.0
 # same suite; they do not enter this fraction.
 service_resolution_accuracy: 0.85
 
+# Of the /ask golden provider-lookup cases (ticket 22), the fraction whose captured
+# parse produces exactly the expected provider_lookup, or refuses with exactly the
+# expected reason. Measured on the capture run (evals/test_intent_accuracy.py).
+lookup_accuracy: 0.85
+
 # Of the chat golden follow-up turns, the fraction whose final parsed intent (the
 # intent payload captured for the rewritten standalone question, replayed through the
 # real parser) matches the hand-written expectation. Measured on the capture run

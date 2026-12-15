@@ -35,7 +35,7 @@ from ndis.adapters.sqlite_repository import (
 )
 from ndis.adapters.tracing import traced
 from ndis.adapters.web_pages import HttpxPageFetcher, TrafilaturaExtractor
-from ndis.api.schemas import AskOut
+from ndis.api.schemas import AskOut, DossierOut
 from ndis.application.ask import (
     Ask,
     AskDeps,
@@ -70,6 +70,7 @@ from ndis.config import (
     rule_top_k,
     token_price,
 )
+from ndis.domain.research import Dossier
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DB_PATH_ENV = "NDIS_DB_PATH"
@@ -426,45 +427,6 @@ def chat_checkpointer() -> BaseCheckpointSaver:
     return in_memory_checkpointer()
 
 
-def chat_answer_json(answer: CombinedAnswer) -> dict[str, Any]:
-    """The composed answer in exactly the shape ``POST /ask`` returns; the chat stores
-    every turn in this shape, so a restored conversation reads like the ask answers it
-    came from. Owned here, where the response models live."""
-    return AskOut.from_result(answer).model_dump(mode="json")
-
-
-def chat_deps(
-    providers: Annotated[ListProviders, Depends(list_providers_use_case)],
-    catalogue: Annotated[GetPriceLimit, Depends(get_price_limit_use_case)],
-    evidence: Annotated[ClaimEvidenceSource, Depends(claim_evidence_source)],
-    localities: Annotated[LocalityResolver, Depends(locality_resolver)],
-    service_search: Annotated[SearchSupportItems, Depends(search_support_items_use_case)],
-) -> ChatDeps:
-    """The chat dependencies: the rewrite client, the ask pipeline's dependencies (the
-    same wiring ``ask_use_case`` uses), and the answer-to-JSON converter."""
-    return ChatDeps(
-        client=traced(question_llm_client(), "contextualise"),
-        ask_deps=AskDeps(
-            client=traced(question_llm_client(), "intent_parse"),
-            providers=providers,
-            catalogue=catalogue,
-            rule_answerer=rule_answerer_for(rule_store_maybe()),
-            evidence=evidence,
-            locality_resolver=localities,
-            service_search=service_search,
-            token_prices=token_price(llm_model()),
-        ),
-        answer_to_json=chat_answer_json,
-    )
-
-
-def chat_graph(deps: Annotated[ChatDeps, Depends(chat_deps)]) -> CompiledStateGraph:
-    """The chat graph over this request's dependencies, checkpointing into the one
-    shared in-memory saver. Rebuilt per request (the LLM clients and their budgets are
-    fresh per request, as for /ask); the checkpointer outlives every request."""
-    return build_chat_graph(deps, checkpointer=chat_checkpointer())
-
-
 # --- Provider research (POST /research, ticket 21) ------------------------------------------
 
 # One research run's token budget: a handful of page extractions never come near this.
@@ -546,3 +508,54 @@ def research_graph(deps: Annotated[ResearchDeps, Depends(research_deps)]) -> Com
     """The research graph over this request's dependencies, rebuilt per request so the
     per-run fetch-attempt counter and token budget never leak between runs."""
     return build_research_graph(deps)
+
+
+def chat_answer_json(answer: CombinedAnswer) -> dict[str, Any]:
+    """The composed answer in exactly the shape ``POST /ask`` returns; the chat stores
+    every turn in this shape, so a restored conversation reads like the ask answers it
+    came from. Owned here, where the response models live."""
+    return AskOut.from_result(answer).model_dump(mode="json")
+
+
+def chat_deps(
+    providers: Annotated[ListProviders, Depends(list_providers_use_case)],
+    catalogue: Annotated[GetPriceLimit, Depends(get_price_limit_use_case)],
+    evidence: Annotated[ClaimEvidenceSource, Depends(claim_evidence_source)],
+    localities: Annotated[LocalityResolver, Depends(locality_resolver)],
+    service_search: Annotated[SearchSupportItems, Depends(search_support_items_use_case)],
+    research: Annotated[ResearchDeps, Depends(research_deps)],
+) -> ChatDeps:
+    """The chat dependencies: the rewrite client, the ask pipeline's dependencies (the
+    same wiring ``ask_use_case`` uses), the research graph's dependencies (the same
+    wiring ``research`` uses — the lookup branch runs it as a subgraph), and the
+    answer-to-JSON converters."""
+    return ChatDeps(
+        client=traced(question_llm_client(), "contextualise"),
+        ask_deps=AskDeps(
+            client=traced(question_llm_client(), "intent_parse"),
+            providers=providers,
+            catalogue=catalogue,
+            rule_answerer=rule_answerer_for(rule_store_maybe()),
+            evidence=evidence,
+            locality_resolver=localities,
+            service_search=service_search,
+            token_prices=token_price(llm_model()),
+        ),
+        answer_to_json=chat_answer_json,
+        research_deps=research,
+        dossier_to_json=dossier_json,
+    )
+
+
+def dossier_json(dossier: Dossier) -> dict[str, Any]:
+    """The composed dossier in exactly the shape the chat endpoints return; the chat
+    stores it in this JSON form, so a restored conversation reads like the answer that
+    carried it. Owned here, where the response models live."""
+    return DossierOut.from_dossier(dossier).model_dump(mode="json")
+
+
+def chat_graph(deps: Annotated[ChatDeps, Depends(chat_deps)]) -> CompiledStateGraph:
+    """The chat graph over this request's dependencies, checkpointing into the one
+    shared in-memory saver. Rebuilt per request (the LLM clients and their budgets are
+    fresh per request, as for /ask); the checkpointer outlives every request."""
+    return build_chat_graph(deps, checkpointer=chat_checkpointer())

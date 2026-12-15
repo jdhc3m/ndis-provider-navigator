@@ -48,11 +48,15 @@ from ndis.adapters.tracing import flush, traced
 from ndis.api.dependencies import (
     claim_evidence_source,
     locality_resolver,
+    outlet_reader,
     postcode_centroids,
     provider_repository,
+    research_findings_cache,
+    research_page_store,
+    research_ttl_days,
     support_item_repository,
 )
-from ndis.api.schemas import AskOut
+from ndis.api.schemas import AskOut, DossierOut
 from ndis.application.ask import (
     INTENT_SYSTEM_PROMPT,
     AskDeps,
@@ -60,14 +64,17 @@ from ndis.application.ask import (
 )
 from ndis.application.catalogue import GetPriceLimit, SearchSupportItems
 from ndis.application.chat import CONTEXTUALISE_SYSTEM_PROMPT, ChatDeps, turn_summary
-from ndis.application.extraction import LlmRequest, LlmResult
+from ndis.application.extraction import EXTRACTION_SYSTEM_PROMPT, LlmRequest, LlmResult
 from ndis.application.providers import ListProviders
+from ndis.application.research import ResearchDeps
 from ndis.config import llm_api_key, llm_base_url, llm_configured, llm_model
 from ndis.domain.extraction import TokenBudget
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = ROOT / "evals" / "chat_golden.yaml"
 CACHE = ROOT / "evals" / "chat_cache.yaml"
+
+
 HEADER = """\
 # Chat payloads for the golden conversations, captured from the configured LLM (the
 # models come from the environment; see src/ndis/config.py). Regenerate with
@@ -85,14 +92,15 @@ def build_capture_deps(client: object) -> ChatDeps:
     """The chat dependencies a capture runs with, at the served pipeline's wiring: the
     same ``ASK_PROVIDER_LIMIT`` provider page the live /chat endpoint executes, and the
     postcode centroids that decide the ``near`` ranking's order, so a capture sees what
-    a user would see.
+    a user would see. The research branch runs the served wiring too (ticket 22): a
+    lookup conversation researches the real register over the real page store, with the
+    capture's paced client making the per-page extraction calls.
 
     A rewrite's cache key is the digest of exactly what the model saw, and the prompt
     carries the history summaries, which list every provider the earlier turns showed
     (``application.chat.turn_summary``). The replay eval no longer shares this builder:
-    its history comes verbatim from the cache's summaries section, so its prompts are
-    byte-identical to capture time whatever it executes downstream (a unit test pins
-    that invariance instead of the old delegation)."""
+    its history comes verbatim from the cache's summaries, so its prompts are
+    byte-identical to capture time whatever it executes downstream."""
     return ChatDeps(
         client=client,
         ask_deps=AskDeps(
@@ -105,7 +113,62 @@ def build_capture_deps(client: object) -> ChatDeps:
             service_search=SearchSupportItems(support_item_repository()),
         ),
         answer_to_json=_answer_to_json,
+        research_deps=ResearchDeps(
+            client=client,
+            providers=provider_repository(),
+            outlets=outlet_reader(),
+            pages=research_page_store(),
+            service_search=SearchSupportItems(support_item_repository()),
+            cache=research_findings_cache(),
+            ttl_days=research_ttl_days(),
+        ),
+        dossier_to_json=lambda dossier: DossierOut.from_dossier(dossier).model_dump(mode="json"),
     )
+
+
+class ReplayingClient:
+    """Serves every contextualise and intent-parse request from the committed cache —
+    the rewrite by the digest of exactly what the model saw, the intent by the question —
+    and passes the per-page extraction through to the real client (the extraction cache
+    makes that quota-free). ``--rebuild-summaries`` runs with this: the deterministic
+    execution regenerates the summaries, the captured payloads stay untouched."""
+
+    def __init__(self, cache: ChatCache) -> None:
+        self._cache = cache
+        self.seen_rewrites: set[str] = set()
+        self.seen_intents: set[str] = set()
+
+    def complete(self, request: LlmRequest) -> LlmResult:
+        if request.system == CONTEXTUALISE_SYSTEM_PROMPT:
+            key = rewrite_payload_key(request)
+            if key not in self._cache.rewrites:
+                raise SystemExit(
+                    f"rewrite key {key[:12]} is not in the committed cache; the prompt or "
+                    "the history it encodes changed — run a real capture"
+                )
+            self.seen_rewrites.add(key)
+            return LlmResult(self._cache.rewrites[key], 0, 0)
+        if request.system == INTENT_SYSTEM_PROMPT:
+            question = _question_of(request)
+            if question not in self._cache.intents:
+                raise SystemExit(
+                    f"no committed intent payload for {question!r}; run a real capture"
+                )
+            self.seen_intents.add(question)
+            return LlmResult(self._cache.intents[question], 0, 0)
+        if request.system == EXTRACTION_SYSTEM_PROMPT:
+            return self._real.complete(request)
+        raise AssertionError(f"unexpected system prompt: {request.system[:60]!r}")
+
+    @property
+    def budget(self) -> TokenBudget:
+        return self._real.budget
+
+    def close(self) -> None:
+        self._real.close()
+
+    def attach_real(self, real: object) -> None:
+        self._real = real
 
 
 class CapturingClient:
@@ -133,6 +196,10 @@ class CapturingClient:
                 self.intents[question] = self._client.complete(request).text
                 print(f"captured intent for: {question[:60]}")
             return LlmResult(self.intents[question], 0, 0)
+        # The research branch's per-page extraction (ticket 22): a live call through the
+        # paced inner client, cached by the extraction cache, never captured here.
+        if request.system == EXTRACTION_SYSTEM_PROMPT:
+            return self._client.complete(request)
         raise AssertionError(f"unexpected system prompt: {request.system[:60]!r}")
 
     @property
@@ -169,7 +236,10 @@ def _pending_of(graph: object, config: dict[str, object]) -> dict[str, object] |
     for task in snapshot.tasks:
         for item in task.interrupts:
             value = getattr(item, "value", None)
-            if isinstance(value, dict) and value.get("kind") == "choose_locality":
+            if isinstance(value, dict) and value.get("kind") in (
+                "choose_locality",
+                "choose_provider",
+            ):
                 return value
     return None
 
@@ -202,6 +272,14 @@ def main() -> int:
         help="comma-separated conversation ids to capture; the payloads are merged into "
         "the existing cache instead of recapturing every conversation",
     )
+    parser.add_argument(
+        "--rebuild-summaries",
+        action="store_true",
+        help="no model calls: re-execute every conversation from the committed intents "
+        "(the deterministic execution) and regenerate the summaries section, keeping "
+        "the captured rewrites and intents — for when the answer shape changed but the "
+        "prompts did not, or a summary merge went stale",
+    )
     args = parser.parse_args()
     if not llm_configured():
         raise SystemExit("LLM_BASE_URL, LLM_MODEL and LLM_API_KEY must be set")
@@ -232,38 +310,68 @@ def main() -> int:
         ),
         "chat_capture",
     )
-    client = CapturingClient(inner)
+    if args.rebuild_summaries:
+        if not CACHE.is_file():
+            raise SystemExit(f"--rebuild-summaries needs the committed cache: {CACHE} is missing")
+        existing = read_chat_cache(CACHE)
+        client = ReplayingClient(existing)
+        client.attach_real(inner)
+    else:
+        client = CapturingClient(inner)
     deps = build_capture_deps(client)
     # One in-memory checkpointer across the whole capture: each conversation runs on its
     # own thread id, and the follow-up turns need the earlier turns' history.
     graph = build_chat_graph(deps, checkpointer=InMemorySaver())
     summaries: dict[str, dict[str, object]] = dict(existing.summaries)
+    failure: BaseException | None = None
     try:
         for conversation in golden.conversations:
             config = {"configurable": {"thread_id": f"golden:{conversation.id}"}}
             for turn in conversation.turns:
                 final = turn_final(graph, config, turn)
                 stored = final["turns"][-1]
-                # The turn summary exactly as the rewrite stage built it; identical
-                # standalone questions (the same question never produced two different
-                # pages) dedupe to the first recording.
-                summaries.setdefault(stored["standalone_question"], turn_summary(stored))
+                # The turn summary exactly as the rewrite stage built it. Overwrite,
+                # never setdefault: an earlier capture's summary of the same question
+                # belongs to the earlier prompt era, and a rewrite captured now was
+                # keyed against what the model saw this time.
+                summaries[stored["standalone_question"]] = turn_summary(stored)
             print(f"captured conversation {conversation.id} ({len(conversation.turns)} turns)")
+    except BaseException as exc:  # noqa: BLE001 - write what was captured, then re-raise
+        failure = exc
     finally:
         client.close()
         flush()
-    rewrites: dict[str, tuple[str, str]] = {
-        key: (existing.rewrite_messages[key], existing.rewrites[key]) for key in existing.rewrites
-    }
-    rewrites.update(client.rewrites)
-    intents: dict[str, str] = dict(existing.intents)
-    intents.update(client.intents)
-    ordered = [(message, key, payload) for key, (message, payload) in rewrites.items()]
-    write_chat_cache(CACHE, ordered, intents.items(), HEADER, summaries=summaries)
-    print(
-        f"wrote {CACHE} ({len(ordered)} rewrites, {len(intents)} intents, "
-        f"{len(summaries)} summaries)"
-    )
+        rewrites: dict[str, tuple[str, str]] = {
+            key: (existing.rewrite_messages[key], existing.rewrites[key])
+            for key in existing.rewrites
+        }
+        rewrites.update(getattr(client, "rewrites", {}))
+        intents: dict[str, str] = dict(existing.intents)
+        intents.update(getattr(client, "intents", {}))
+        if getattr(client, "seen_rewrites", None) is not None and hasattr(client, "seen_intents"):
+            # A summaries rebuild keeps only the rows this run actually consumed: the
+            # cache of an earlier prompt era holds rows no current conversation reaches.
+            rewrites = {
+                key: value for key, value in rewrites.items() if key in client.seen_rewrites
+            }
+            intents = {
+                question: payload
+                for question, payload in intents.items()
+                if question in client.seen_intents
+            }
+            summaries = {
+                question: summary
+                for question, summary in summaries.items()
+                if question in client.seen_intents
+            }
+        ordered = [(message, key, payload) for key, (message, payload) in rewrites.items()]
+        write_chat_cache(CACHE, ordered, intents.items(), HEADER, summaries=summaries)
+        print(
+            f"wrote {CACHE} ({len(ordered)} rewrites, {len(intents)} intents, "
+            f"{len(summaries)} summaries)"
+        )
+    if failure is not None:
+        raise failure
     return 0
 
 

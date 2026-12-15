@@ -93,3 +93,46 @@ All from `reports/` (measurement records) — not from this demo:
   1.7/2.6 s, question embedding 0.7/2.2 s, extraction per page 1.4/1.6 s.
 - Cost of the whole golden set: under ~11 US cents at list prices; the eval gate
   itself costs nothing (replays).
+
+## The chat: research inside the conversation (ticket 22)
+
+A second walkthrough on the `#/chat` tab of the same server, actually run as
+written on 2026-12-15 (the model comes from the environment; the numbers below are
+what this machine measured with the fallback `LLM_MODEL` — expect similar
+magnitudes on the configured model). One extra prerequisite: the research findings
+cache is the Postgres table (`scripts/setup_chat_db.py` with `CHAT_DATABASE_URL`
+set); without it the cache is the documented no-op and step 4 always re-runs the
+research. The page keeps one thread at a time, so the two pauses — which need a
+fresh question without earlier place context — each start from **New chat**.
+Seven exchanges: a search, a follow-up, a research request by position, a cached
+second request, a refused opinion, an ambiguous name, and an ambiguous suburb.
+
+| # | Do | What to point at | Measured |
+| --- | --- | --- | --- |
+| 1 | Type `Which providers have an outlet in postcode 4101?` | The provider cards (44 matched, 20 shown), the intent chip `postcode: 4101`. | ~19 s cold, ~8 s warm |
+| 2 | Type `only the approved ones` | The disclosure line "Follow-up understood as …" and the narrowed answer; the conversation carried the postcode. | ~13 s |
+| 3 | Type `tell me about the second one` | The rewrite names the provider shown second in the last page — **with its ABN** — then the research runs: live progress notes (resolving, register facts, reading page n of m, checking evidence, saving), then the **dossier card**: who they are (register facts), what their website says (verbatim quotes + URLs), price limits marked *from support catalogue — not generated*, things to ask about, how this was built. | ~11 s (stored pages) to ~46 s (live fetch) |
+| 4 | Type `Tell me about <that provider> (ABN <its ABN>).` again | The same dossier card with **From cache, as of that date** — the findings cache served it, no page was re-read. The **Refresh** button re-runs the research with `refresh: true`. | ~2.2 s cached |
+| 5 | Type `Is <that provider> any good? Should I choose them for my plan?` | The refusal: **This system does not make recommendations…** with `reason: decision_request` and one step (the parse only) — no research ran. | ~1.4 s |
+| 6 | **New chat**, then type `Tell me about Allcare Support Services.` | The chat stops with **Which provider do you mean?** — two register providers share the name; the buttons carry name, suburb, state and ABN. Click one; the chosen option reads as your message and its dossier answers. | pause instant; resume ~30 s |
+| 7 | **New chat**, then type `plan managers in Paddington` | The chat stops with **Which "Paddington" do you mean?** (`QLD 4064`, `NSW 2021`). Click `QLD 4064`; the answer ranks that postcode's plan managers. (When earlier turns in the same conversation already stated a postcode, the rewrite carries it and the suburb resolves without pausing — that is the ticket 13 rule.) | pause instant; resume ~100 s |
+
+The equivalent raw calls, for a terminal:
+
+```sh
+curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
+  -d '{"message": "Which providers have an outlet in postcode 4101?"}'
+curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
+  -d '{"message": "tell me about the second one", "thread_id": "<thread from above>"}'
+# the second call's reply carries the dossier beside the answer:
+# {"status": "answered", "answer": {...}, "dossier": {"abn": "...", "findings": [...], ...}}
+```
+
+A paused lookup answers through the resume endpoint, exactly like a paused place:
+
+```sh
+curl -s -X POST localhost:8000/chat -H 'Content-Type: application/json' \
+  -d '{"message": "Tell me about Allcare Support Services."}'        # -> needs_input, options
+curl -s -X POST "localhost:8000/chat/<thread_id>/resume" -H 'Content-Type: application/json' \
+  -d '{"option_id": "<abn from the options>"}'                       # -> the dossier
+```

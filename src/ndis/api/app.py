@@ -404,7 +404,9 @@ def chat(
                     f"{len(thread_turns(state))} turns; start a new one",
                 },
             )
-        final = _invoke_turn(graph, config, {"message": payload.message})
+        final = _invoke_turn(
+            graph, config, {"message": payload.message, "refresh": payload.refresh}
+        )
     return _chat_turn_outcome(thread_id, final, final)
 
 
@@ -458,7 +460,7 @@ def chat_stream(
         graph,
         saver,
         config,
-        {"message": payload.message},
+        {"message": payload.message, "refresh": payload.refresh},
         thread_id,
         existing_thread=payload.thread_id is not None,
         resume=False,

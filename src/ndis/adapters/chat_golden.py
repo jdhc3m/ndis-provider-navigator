@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ndis.application.extraction import LlmRequest
-from ndis.domain.intent import ProviderFilters
+from ndis.domain.intent import ProviderFilters, ProviderLookup
 
 CONVERSATION_FIELDS = ("id", "turns")
 TURN_FIELDS = (
@@ -47,9 +47,10 @@ TURN_FIELDS = (
     "service_state",
     "rule_contains",
     "refusal",
+    "lookup",
     "choose",
 )
-TURN_EXPECTATIONS = ("filters", "service", "rule_contains", "refusal")
+TURN_EXPECTATIONS = ("filters", "service", "rule_contains", "refusal", "lookup")
 REWRITE_FIELDS = ("message", "key", "payload")
 CACHE_INTENT_FIELDS = ("question", "payload")
 CACHE_SUMMARY_FIELDS = ("question", "payload")
@@ -72,6 +73,7 @@ class GoldenTurn:
     service_state: str | None = None
     rule_contains: str | None = None
     refusal: str | None = None
+    lookup: ProviderLookup | None = None
     choose: str | None = None
 
 
@@ -212,10 +214,14 @@ def _golden_turn(  # type: ignore[no-untyped-def]
         frozenset({"rule_contains"}),
         frozenset({"refusal"}),
         frozenset({"filters", "service"}),
+        frozenset({"lookup"}),
         # The paused turns (ticket 18): the choice always accompanies provider filters,
-        # because the question paused on a suburb those filters name.
+        # because the question paused on a suburb those filters name. The ticket 22
+        # pause: the choice accompanies a lookup, because the question paused on a name
+        # that lookup carries.
         frozenset({"filters", "choose"}),
         frozenset({"filters", "service", "choose"}),
+        frozenset({"lookup", "choose"}),
     )
     if not expectations:
         raise ChatGoldenFormatError(f"{path}: turn {message!r} carries no expectation")
@@ -237,6 +243,17 @@ def _golden_turn(  # type: ignore[no-untyped-def]
     refusal = row.get("refusal")
     if "refusal" in kinds and (not isinstance(refusal, str) or not refusal):
         raise ChatGoldenFormatError(f"{path}: turn {message!r} has a bad refusal")
+    lookup = row.get("lookup")
+    if "lookup" in kinds and (not isinstance(lookup, dict) or not lookup):
+        raise ChatGoldenFormatError(f"{path}: turn {message!r} has a bad lookup")
+    if isinstance(lookup, dict):
+        unknown = set(lookup) - {"name", "abn"}
+        if unknown:
+            raise ChatGoldenFormatError(
+                f"{path}: turn {message!r} has unknown lookup keys {sorted(unknown)}"
+            )
+        if not (lookup.get("name") or lookup.get("abn")):
+            raise ChatGoldenFormatError(f"{path}: turn {message!r} has an empty lookup")
     if "service_state" in row and "service" not in kinds:
         raise ChatGoldenFormatError(f"{path}: turn {message!r} states a state without a service")
     state = row.get("service_state")
@@ -249,6 +266,12 @@ def _golden_turn(  # type: ignore[no-untyped-def]
         service_state=state if isinstance(state, str) else None,
         rule_contains=rule if isinstance(rule, str) else None,
         refusal=refusal if isinstance(refusal, str) else None,
+        lookup=None
+        if not isinstance(lookup, dict)
+        else ProviderLookup(
+            name=str(lookup["name"]) if lookup.get("name") else None,
+            abn=str(lookup["abn"]) if lookup.get("abn") else None,
+        ),
         choose=choose if isinstance(choose, str) else None,
     )
 

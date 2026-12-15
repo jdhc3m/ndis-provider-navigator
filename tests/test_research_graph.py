@@ -7,6 +7,9 @@ from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
 
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
+
 from ndis.adapters.graphs.research_graph import build_research_graph
 from ndis.application.catalogue import ServiceSearchResult
 from ndis.application.extraction import BudgetExhausted, LlmRequest, LlmResult
@@ -373,17 +376,51 @@ def test_not_on_register_fetches_nothing() -> None:
     assert client.calls == []
 
 
-def test_ambiguous_returns_candidates_and_fetches_nothing() -> None:
+def test_an_ambiguous_name_pauses_inside_the_graph_and_the_choice_resumes_it() -> None:
     a = make_provider("10000000001", "Acme Care")
     b = make_provider("10000000002", "Acme Care Support")
-    providers = FakeProviders({}, {"acme care": (a, b)})
-    pages = FakePages()
-    client = ScriptedClient({})
-    result, _ = run(make_deps(providers, pages, client), name="acme care")
-    assert result.status == ResearchStatus.AMBIGUOUS
-    assert [candidate.abn for candidate in result.candidates] == ["10000000001", "10000000002"]
-    assert result.dossier is None
+    providers = FakeProviders({a.abn: a, b.abn: b}, {"acme care": (a, b)})
+    pages = FakePages(stored={a.abn: (stored_page(a.abn, "https://acme.example/", OT_QUOTE),)})
+    client = ScriptedClient({OT_QUOTE: [claim("occupational_therapy", OT_QUOTE)]})
+    # A standalone pause needs its own checkpointer to resume against; the chat graph
+    # embeds this graph with ``checkpointer=False`` and resumes it through the parent's
+    # (covered by the chat-graph tests).
+    graph = build_research_graph(make_deps(providers, pages, client), checkpointer=InMemorySaver())
+    config = RESEARCH_RUN_CONFIG | {"configurable": {"thread_id": "t1"}}
+    first = graph.invoke({"query": "acme care", "name": "acme care"}, config)
+    assert "__interrupt__" in first
+    payload = first["__interrupt__"][0].value
+    assert payload["kind"] == "choose_provider"
+    assert payload["options"] == [
+        {"id": "10000000001", "label": "Acme Care (10000000001) — WEST END, QLD"},
+        {"id": "10000000002", "label": "Acme Care Support (10000000002) — WEST END, QLD"},
+    ]
     assert pages.fetch_calls == 0 and client.calls == []
+    final = graph.invoke(Command(resume="10000000001"), config)
+    result = compose_result(final)
+    assert result.status == ResearchStatus.RESEARCHED
+    assert result.dossier is not None and result.dossier.abn == a.abn
+    assert pages.fetch_calls == 0  # the chosen provider's stored pages, no live fetch
+
+
+def test_an_invalid_choice_reasks_and_a_valid_one_succeeds() -> None:
+    a = make_provider("10000000001", "Acme Care")
+    b = make_provider("10000000002", "Acme Care Support")
+    providers = FakeProviders({a.abn: a, b.abn: b}, {"acme care": (a, b)})
+    page = stored_page(b.abn, "https://acme.example/", SPEECH_QUOTE)
+    pages = FakePages(stored={b.abn: (page,)})
+    client = ScriptedClient({SPEECH_QUOTE: [claim("speech_therapy", SPEECH_QUOTE)]})
+    graph = build_research_graph(make_deps(providers, pages, client), checkpointer=InMemorySaver())
+    config = RESEARCH_RUN_CONFIG | {"configurable": {"thread_id": "t1"}}
+    graph.invoke({"query": "acme care", "name": "acme care"}, config)
+    second = graph.invoke(Command(resume="99999999999"), config)
+    payload = second["__interrupt__"][0].value
+    assert payload["reason"] == "invalid_option"
+    final = graph.invoke(Command(resume=b.abn), config)
+    result = compose_result(final)
+    assert result.status == ResearchStatus.RESEARCHED
+    assert result.dossier is not None and result.dossier.abn == b.abn
+    assert pages.fetch_calls == 0 and len(client.calls) == 1
 
 
 def test_cache_receives_no_quote_over_400_chars_and_no_page_text() -> None:

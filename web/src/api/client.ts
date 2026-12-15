@@ -23,6 +23,11 @@ export type ProviderPageOut = components['schemas']['ProviderPageOut']
 export type LocalityOut = components['schemas']['LocalityOut']
 export type LocalityCandidateOut = components['schemas']['LocalityCandidateOut']
 export type ChatTurnOut = components['schemas']['ChatTurnOut']
+export type DossierOut = components['schemas']['DossierOut']
+export type FindingOut = components['schemas']['FindingOut']
+export type ServicePriceGroupOut = components['schemas']['ServicePriceGroupOut']
+export type SupportItemSummaryOut = components['schemas']['SupportItemSummaryOut']
+export type PriceLimitsOut = components['schemas']['PriceLimitsOut']
 export type StepEvent = components['schemas']['StepEvent']
 export type ProgressEvent = components['schemas']['ProgressEvent']
 export type AnswerEvent = components['schemas']['AnswerEvent']
@@ -47,7 +52,8 @@ export interface ChatOptionOut {
 }
 
 /** One turn's result, with the unset fields spelled null: `needs_input` carries the
- * pending question and no answer; `answered` carries the answer and no pending. */
+ * pending question and no answer; `answered` carries the answer and no pending. A
+ * provider-lookup turn's answer carries the researched dossier. */
 export interface ChatOut {
   thread_id: string
   status: 'answered' | 'needs_input'
@@ -55,6 +61,7 @@ export interface ChatOut {
   rewritten: boolean
   rewrite_reason: string | null
   answer: AskOut | null
+  dossier: DossierOut | null
   pending: PendingOut | null
 }
 
@@ -160,6 +167,7 @@ function chatOutOf(reply: WireChatOut): ChatOut {
     rewritten: reply.rewritten,
     rewrite_reason: reply.rewrite_reason ?? null,
     answer: reply.answer ?? null,
+    dossier: reply.dossier ?? null,
     pending: pendingOf(reply.pending),
   }
 }
@@ -221,8 +229,9 @@ export interface NavigatorApi {
   /** One conversation turn: `threadId` continues a thread (null starts one); the
    * answer names the thread to keep sending and the standalone question a follow-up
    * was understood as. A `needs_input` status carries the pending question instead of
-   * an answer. */
-  chat: (message: string, threadId: string | null) => Promise<ChatOut>
+   * an answer. `refresh` asks a provider-lookup turn to re-run its research instead of
+   * serving a fresh findings cache. */
+  chat: (message: string, threadId: string | null, refresh?: boolean) => Promise<ChatOut>
   /** The answer to a thread's pending question: the chosen option's id exactly as the
    * pending question offered it; the same turn carries on and returns like `chat`. */
   resumeChat: (threadId: string, optionId: string) => Promise<ChatOut>
@@ -234,6 +243,7 @@ export interface NavigatorApi {
     message: string,
     threadId: string | null,
     handlers: ChatStreamHandlers,
+    refresh?: boolean,
   ) => Promise<void>
   /** The streamed form of `resumeChat`: the same resume, read as Server-Sent Events. */
   resumeChatStream: (
@@ -353,10 +363,10 @@ export function createClient(
       const body: RequestBody<'/ask', 'post'> = { question }
       return request('/ask', 'post', body)
     },
-    chat: async (message: string, threadId: string | null) => {
+    chat: async (message: string, threadId: string | null, refresh = false) => {
       // `thread_id` absent means "start a new thread"; present means "continue it".
       const body: RequestBody<'/chat', 'post'> =
-        threadId === null ? { message } : { message, thread_id: threadId }
+        threadId === null ? { message, refresh } : { message, thread_id: threadId, refresh }
       return chatOutOf(await request('/chat', 'post', body))
     },
     resumeChat: async (threadId: string, optionId: string) => {
@@ -370,9 +380,14 @@ export function createClient(
         ),
       )
     },
-    chatStream: (message: string, threadId: string | null, handlers: ChatStreamHandlers) => {
+    chatStream: (
+      message: string,
+      threadId: string | null,
+      handlers: ChatStreamHandlers,
+      refresh = false,
+    ) => {
       const body: RequestBody<'/chat/stream', 'post'> =
-        threadId === null ? { message } : { message, thread_id: threadId }
+        threadId === null ? { message, refresh } : { message, thread_id: threadId, refresh }
       return stream('/chat/stream', body, handlers)
     },
     resumeChatStream: (threadId: string, optionId: string, handlers: ChatStreamHandlers) => {
