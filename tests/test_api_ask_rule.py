@@ -288,7 +288,7 @@ def test_a_server_deployment_serves_the_rule_index_from_the_database(
     postgres_test_url: str,
 ) -> None:
     """On a server deployment (``NDIS_SERVER``) the rule index follows the served
-    database — one fly secret drives every database role — and the query-time
+    database — one secret drives every database role — and the query-time
     embedding cache follows the index. ``NDIS_RULE_INDEX_URL`` still overrides, for
     a deliberately split setup."""
     pg_rule_store.replace_strategy(

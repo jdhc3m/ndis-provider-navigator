@@ -983,3 +983,19 @@ endpoints, and `fly` CLI/registry access is unverified from it — deploys
 may need the VPN or another machine (same constraint as ticket 18's live
 probes). The repo is public: nothing from `data/private/` may reach the
 image, the volume push script, or CI logs.
+
+## All-Google cutover (2026-12-15)
+
+Owner decided in conversation: drop **Fly.io**, go **all-Google** — **Cloud Run**
+hosts the app (repo `Dockerfile`, listens on `PORT`), Cloud SQL Postgres stays
+the database (ticket 40's cutover; the service reaches it over the **Cloud SQL
+unix socket**, no public DB IP and no egress-IP allowlisting), and the file
+artifacts (`register.csv`, `pages/`, `extraction/`) move from the Fly volume to
+a **read-only GCS volume mount**. Secrets are Secret Manager-backed; `fly.toml`
+is deleted (ticket 41, `ticket/41-cloud-run-cutover`). Rollback is a Cloud Run
+revision switch, not `fly rollback`; the free custom-domain route is a Firebase
+Hosting proxy. Rationale: one vendor/one bill, the DB was already Google, and
+scale-to-zero beats a provisioned Fly machine. `docs/deploy.md` is the Cloud
+Run plan now; ticket 28's deploy AC moves with it. Tickets 25–27's Fly
+mechanics (volume push, `fly secrets`) are superseded — the Dockerfile
+scaffold survives unchanged apart from the `PORT`-aware `CMD`.

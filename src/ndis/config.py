@@ -98,7 +98,7 @@ def server_mode() -> bool:
 def rule_index_database_url() -> str:
     """Postgres URL serving the rule index and the query-time embedding cache:
     ``NDIS_RULE_INDEX_URL`` when set, otherwise — on a server deployment, per the
-    2026-12-14 cutover — the served database (``NDIS_DATABASE_URL``), so one fly
+    2026-12-14 cutover — the served database (``NDIS_DATABASE_URL``), so one
     secret drives every database role. Empty otherwise keeps the sqlite-vec file
     from :func:`rule_index_path` and the private SQLite embedding cache (the
     documented local/dev fallback; a ``postgresql://`` URL serves them from

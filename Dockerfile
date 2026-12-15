@@ -19,4 +19,5 @@ COPY --from=python-build /app/src /app/src
 COPY --from=web-build /web/dist /app/web/dist
 ENV PATH="/app/.venv/bin:${PATH}"
 EXPOSE 8000
-CMD ["uvicorn", "ndis.api.app:app", "--host", "0.0.0.0", "--port", "8000"]
+# Cloud Run injects PORT (8080); local builds default to 8000.
+CMD ["sh", "-c", "exec uvicorn ndis.api.app:app --host 0.0.0.0 --port ${PORT:-8000}"]

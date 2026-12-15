@@ -17,9 +17,10 @@ verify → seeded corruption fails verification) lives in
 
 Never moves: `data/private/cost/` is never read by anything in this flow; page text
 (`data/private/pages/`) and extraction profiles (`data/private/extraction/`) are files
-and stay as files — they ship to the Fly volume (ticket 26, whose scope this shrinks;
-noted on issue #76). Chat threads are not migrated: in-memory history is dev-only by
-design (tickets 16, 38) and the Postgres saver creates its own tables on first use.
+and stay as files — they ship to the server's data bucket (ticket 41 moved that to
+GCS; noted on issue #76). Chat threads are not migrated: in-memory history is
+dev-only by design (tickets 16, 38) and the Postgres saver creates its own tables
+on first use.
 
 Idempotency is truncate-and-load for the application and Maps tables (a re-run must
 leave the target exactly equal to the source, including rows deleted since the last
@@ -54,17 +55,17 @@ cloud-sql-proxy PROJECT:REGION:INSTANCE --port 5433
 export NDIS_DATABASE_URL=postgresql://ndis_app:PASSWORD@127.0.0.1:5433/ndis
 ```
 
-**From Fly — public IP + SSL** (no proxy on the machine): enable a public IP on the
-instance, require SSL, and point the app at it:
+**From Cloud Run — the Cloud SQL unix socket** (no public DB IP at all): deploy
+the service with `--add-cloudsql-instances PROJECT:REGION:INSTANCE` and point the
+app at the socket:
 
 ```
-NDIS_DATABASE_URL=postgresql://ndis_app:PASSWORD@PUBLIC_IP:5432/ndis?sslmode=verify-full
+NDIS_DATABASE_URL=postgresql://ndis_app:PASSWORD@/ndis?host=/cloudsql/PROJECT:REGION:INSTANCE
 ```
 
-If IP allowlisting is used instead of IAM-auth proxying, record the app's egress IP
-(`fly ips list` / the shared egress IPv4 of the `syd` region) in the Cloud SQL
-authorized-networks list. The Fly deploy itself is tickets 27–28; this runbook only
-needs the URL to be reachable.
+The service's egress IP never needs allowlisting: the socket mounts into the
+instance's network. The deploy itself is `docs/deploy.md` (tickets 27–28's Cloud
+Run counterpart); this runbook only needs the URL to be reachable.
 
 ## Running it
 

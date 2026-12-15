@@ -48,7 +48,7 @@ from ndis.application.pricing import EmbeddingError
 class EventStreamResponse(StreamingResponse):
     """A Server-Sent Events response. The media type is declared here so the OpenAPI
     document the page's generated types come from names it too. The headers keep
-    intermediaries from buffering the stream (Fly's proxy honours X-Accel-Buffering)."""
+    intermediaries from buffering the stream (the Cloud Run proxy honours X-Accel-Buffering)."""
 
     media_type = "text/event-stream"
 

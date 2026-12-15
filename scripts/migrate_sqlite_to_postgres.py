@@ -37,7 +37,8 @@ contain some; the canonical form strips them on both sides, so a verified checks
 still means every other byte arrived intact.
 
 What never moves: page text (``data/private/pages/``) and extraction profiles
-(``data/private/extraction/``) are files that stay on the Fly volume (ticket 26's scope
+(``data/private/extraction/``) are files that stay on the server's data bucket
+(ticket 41 moved that to GCS; ticket 26's scope
 shrunk accordingly); nothing under ``data/private/cost/`` is ever read or copied. Chat
 threads are not migrated — the in-memory history is dev-only by design (tickets 16, 38).
 
