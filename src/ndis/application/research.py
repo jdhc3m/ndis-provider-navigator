@@ -25,6 +25,7 @@ from ndis.application.extraction import (
     extract_page_claims,
 )
 from ndis.application.providers import InvalidQueryError, ProviderRepository
+from ndis.application.tool_calling import AgentMessage, ToolCallingLlm
 from ndis.domain.entities import Outlet, Provider
 from ndis.domain.entity_resolution import normalise_name
 from ndis.domain.extraction import StoredPage
@@ -32,6 +33,7 @@ from ndis.domain.pages import choose_website
 from ndis.domain.research import (
     MAX_PAGES,
     MAX_ROUNDS,
+    RESEARCH_MODE_FIXED,
     RESEARCH_TTL_DAYS,
     AbnDetails,
     Assessment,
@@ -40,6 +42,7 @@ from ndis.domain.research import (
     ResearchCandidate,
     ResearchStatus,
     ServicePriceGroup,
+    ToolCallRecord,
     abr_findings,
     abr_not_configured_finding,
     abr_unavailable_finding,
@@ -62,6 +65,10 @@ from ndis.domain.taxonomy import Service, entry_of
 # the graph's RetryPolicy retries it; the final attempt returns the degraded update instead
 # of raising, so a persistently unreachable site never fails the whole run.
 FETCH_MAX_ATTEMPTS = 3
+
+# The agent's default step ceiling: one step is one model turn that may ask for tools.
+# Reaching it ends the run normally with what was found.
+DEFAULT_MAX_AGENT_STEPS = 8
 
 # The hard ceiling on graph super-steps for one run: the page and round limits end the run
 # first, so this is only a safety net against a wiring mistake.
@@ -161,6 +168,9 @@ class ResearchDeps:
     ttl_days: int = RESEARCH_TTL_DAYS
     max_pages: int = MAX_PAGES
     max_rounds: int = MAX_ROUNDS
+    mode: str = RESEARCH_MODE_FIXED
+    max_agent_steps: int = DEFAULT_MAX_AGENT_STEPS
+    tool_client: ToolCallingLlm | None = None
     today: Callable[[], date] = lambda: datetime.now(UTC).date()
     clock: Callable[[], float] = time.perf_counter
     token_prices: TokenPrices = None
@@ -170,6 +180,17 @@ def _merge_limit(existing: str | None, incoming: str | None) -> str | None:
     """The state reducer over ``limits_hit``: the first named limit wins, so a token budget
     hit during the parallel extraction is not overwritten by a later page/round limit."""
     return existing if existing is not None else incoming
+
+
+def _merge_prices(
+    existing: Sequence[ServicePriceGroup], incoming: Sequence[ServicePriceGroup]
+) -> tuple[ServicePriceGroup, ...]:
+    """The state reducer over ``prices``: one group per service, in service-key order, so
+    an agent that prices a service twice (or a cached run adds none) keeps one group."""
+    merged: dict[Service, ServicePriceGroup] = {}
+    for group in [*existing, *incoming]:
+        merged.setdefault(group.service, group)
+    return tuple(merged[key] for key in sorted(merged, key=lambda service: service.value))
 
 
 class ResearchState(TypedDict, total=False):
@@ -194,7 +215,7 @@ class ResearchState(TypedDict, total=False):
     action: str
     flags: tuple[str, ...]
     services: tuple[Service, ...]
-    prices: tuple[ServicePriceGroup, ...]
+    prices: Annotated[tuple[ServicePriceGroup, ...], _merge_prices]
     limits_hit: Annotated[str | None, _merge_limit]
     dossier: Dossier | None
     page: StoredPage
@@ -208,6 +229,19 @@ class ResearchState(TypedDict, total=False):
     offered); the conditional edge loops back to the resolve node on it, and the re-ask
     interrupt carries it as the payload's reason."""
     steps: Annotated[list[Step], operator.add]
+    agent_messages: tuple[AgentMessage, ...]
+    """The tool-calling transcript so far: compact tool results only, never page text."""
+    agent_steps: int
+    """How many agent model turns the run has taken."""
+    agent_finished: bool
+    """True once the model stopped asking for tools or the step ceiling was reached."""
+    rejected_calls: Annotated[int, operator.add]
+    """How many tool calls the guard rejected; they were never executed."""
+    tool_calls: Annotated[list[ToolCallRecord], operator.add]
+    """One dossier row per attempted tool call, accepted or rejected."""
+    allowed_urls: tuple[str, ...]
+    """The URLs the guard now admits: the pages a tool listed and the same-site links a
+    read page returned."""
 
 
 @dataclass(frozen=True)
@@ -615,6 +649,8 @@ def compose_dossier_stage(deps: ResearchDeps, state: ResearchState) -> tuple[Dos
         prices=state.get("prices", ()),
         limits_hit=state.get("limits_hit"),
         observed_at=deps.today(),
+        mode=deps.mode,
+        tool_calls=state.get("tool_calls", ()),
     )
     step = _stage_step(
         deps,

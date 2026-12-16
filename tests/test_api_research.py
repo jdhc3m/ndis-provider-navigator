@@ -22,6 +22,7 @@ from ndis.domain.research import (
     ResearchCandidate,
     ResearchStatus,
     ServicePriceGroup,
+    ToolCallRecord,
     abr_findings,
     abr_not_configured_finding,
     abr_unavailable_finding,
@@ -251,6 +252,7 @@ def test_research_result_schema_converts_the_domain_value() -> None:
         ResearchIn,
         ResearchOut,
         ServicePriceGroupOut,
+        ToolCallOut,
     )
 
     result = ResearchResult(
@@ -266,6 +268,18 @@ def test_research_result_schema_converts_the_domain_value() -> None:
 
     dossier = make_dossier()
     assert DossierOut.from_dossier(dossier).abn == "10000000001"
+    assert DossierOut.from_dossier(dossier).mode == "fixed"
+    record = ToolCallRecord(
+        tool="get_register_facts",
+        arguments="",
+        accepted=False,
+        reason="unknown_tool",
+        milliseconds=3,
+    )
+    agent_dossier = replace(dossier, mode="agent", tool_calls=(record,))
+    converted = DossierOut.from_dossier(agent_dossier)
+    assert converted.mode == "agent"
+    assert converted.tool_calls == [ToolCallOut.from_record(record)]
     assert FindingOut.from_finding(dossier.findings[0]).source in ("register", "website")
     group = ServicePriceGroupOut.from_group(
         ServicePriceGroup(Service.NURSING, "Community nursing", (), 0)

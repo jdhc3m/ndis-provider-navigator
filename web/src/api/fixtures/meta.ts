@@ -14,6 +14,7 @@ export const META: MetaOut = {
   chat_memory: 'in_memory',
   database: 'sqlite',
   abn_lookup_configured: true,
+  research_mode: 'fixed',
 }
 
 /** `/meta` on a machine with no model key, no data and no tracing. */
@@ -30,4 +31,5 @@ export const META_UNCONFIGURED: MetaOut = {
   chat_memory: 'in_memory',
   database: 'sqlite',
   abn_lookup_configured: false,
+  research_mode: 'fixed',
 }
