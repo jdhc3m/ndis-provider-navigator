@@ -89,6 +89,7 @@ from ndis.application.providers import (
 )
 from ndis.application.research import RESEARCH_RUN_CONFIG, compose_result
 from ndis.config import (
+    abn_lookup_configured,
     database_url,
     embed_model,
     llm_configured,
@@ -539,6 +540,7 @@ def meta() -> MetaOut:
         tracing=TracingOut(configured=langfuse_enabled(), url=tracing_url()),
         chat_memory="postgres" if database_url() else "in_memory",
         database="postgres" if database_url() else "sqlite",
+        abn_lookup_configured=abn_lookup_configured(),
     )
 
 

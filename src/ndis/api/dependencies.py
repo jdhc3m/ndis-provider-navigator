@@ -13,6 +13,7 @@ from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy import Engine
 from sqlalchemy.exc import SQLAlchemyError
 
+from ndis.adapters.abn_lookup import AbnLookupRegistry
 from ndis.adapters.ask_evidence import ExtractionEvidenceSource
 from ndis.adapters.cached_embedding import CachedEmbeddingClient
 from ndis.adapters.database import create_database_engine
@@ -56,6 +57,8 @@ from ndis.application.providers import (
 )
 from ndis.application.research import FindingCache, OutletReader, ResearchDeps
 from ndis.config import (
+    abn_lookup_configured,
+    abn_lookup_guid,
     chat_database_url,
     database_url,
     embed_model,
@@ -486,6 +489,20 @@ def research_findings_cache() -> FindingCache:
     return NoOpFindingCache()
 
 
+@lru_cache(maxsize=2)
+def abn_lookup_registry_for(guid: str) -> AbnLookupRegistry:
+    """One ABN Lookup adapter per configured GUID for the life of the process."""
+    return AbnLookupRegistry(guid=guid)
+
+
+def research_abn_registry() -> AbnLookupRegistry | None:
+    """The business-register adapter when ``ABN_LOOKUP_GUID`` is set, else ``None`` — so an
+    unconfigured run records ``abr_not_configured`` and makes no request."""
+    if abn_lookup_configured():
+        return abn_lookup_registry_for(abn_lookup_guid())
+    return None
+
+
 def research_deps(
     providers: Annotated[ProviderRepository, Depends(provider_repository)],
     outlets: Annotated[OutletReader, Depends(outlet_reader)],
@@ -499,6 +516,7 @@ def research_deps(
         pages=research_page_store(),
         service_search=service_search,
         cache=research_findings_cache(),
+        abn_registry=research_abn_registry(),
         ttl_days=research_ttl_days(),
         token_prices=token_price(llm_model()),
     )

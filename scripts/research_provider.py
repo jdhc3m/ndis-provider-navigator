@@ -5,8 +5,9 @@ Usage: ``uv run python scripts/research_provider.py --abn 12345678901 [--refresh
 ``--name "Provider Name"``. The live wiring mirrors the API's composition root
 (``ndis.api.dependencies``): the register and catalogue from ``NDIS_DB_PATH``, the polite
 fetcher over the private pages directory, the findings cache from ``CHAT_DATABASE_URL``
-(the no-op default). The LLM environment must be configured as for the API, since the run
-extracts each page through the configured endpoint.
+(the no-op default), and the ABN Lookup registry from ``ABN_LOOKUP_GUID`` (absent, the
+business-register source is skipped). The LLM environment must be configured as for the
+API, since the run extracts each page through the configured endpoint.
 """
 
 import argparse
@@ -18,6 +19,7 @@ from ndis.adapters.graphs.research_graph import build_research_graph
 from ndis.api.dependencies import (
     outlet_reader,
     provider_repository,
+    research_abn_registry,
     research_findings_cache,
     research_llm_client,
     research_page_store,
@@ -37,6 +39,7 @@ def build_deps() -> ResearchDeps:
         pages=research_page_store(),
         service_search=search_support_items_use_case(support_item_repository()),
         cache=research_findings_cache(),
+        abn_registry=research_abn_registry(),
         ttl_days=research_ttl_days(),
         token_prices=token_price(llm_model()),
     )

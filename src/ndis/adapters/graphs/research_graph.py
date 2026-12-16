@@ -6,13 +6,13 @@ stage function and returns its result as a state update.
 
 Shape: ``resolve_provider`` routes a not-on-register query and an ambiguous shortlist
 straight to ``END`` (nothing is fetched), a fresh cache hit to ``price_context`` (no fetch,
-no model call), and a research query to ``register_facts`` and ``list_pages`` in parallel.
-``list_pages`` fans out one ``extract_page`` per page through ``Send``; the pages join at
-``assess``, which either stops or sends the run through ``pick_more_pages`` for another
-bounded round. The tail is ``price_context`` → ``cross_check`` → ``save_findings`` →
+no model call), and a research query to ``register_facts``, ``abn_lookup`` and ``list_pages``
+in parallel. ``list_pages`` fans out one ``extract_page`` per page through ``Send``; the
+pages join at ``assess``, which either stops or sends the run through ``pick_more_pages`` for
+another bounded round. The tail is ``price_context`` → ``cross_check`` → ``save_findings`` →
 ``compose_dossier``.
 
-Two concurrency choices are deliberate:
+Three concurrency choices are deliberate:
 
 - The fan-out runs with ``max_concurrency=1`` (set on the run config by the caller): the
   shared ``OpenAICompatibleClient`` keeps pacing and budget state that is not thread-safe,
@@ -24,6 +24,11 @@ Two concurrency choices are deliberate:
   instead of raising, so a persistently unreachable site never fails the whole run. The
   attempt counter is per graph instance and reset by ``resolve_provider`` / ``assess``,
   which run once before each fetch, so a run reuses nothing from the last.
+- ``abn_lookup`` joins the sources super-step with its own ``RetryPolicy`` and its own
+  attempt counter: a transient business-register failure retries, then degrades to
+  ``abr_unavailable`` while the register and website findings are untouched; with no GUID
+  configured it writes ``abr_not_configured`` and makes no request. The two failing
+  branches are independent, so one can never sink the run or the other.
 """
 
 from typing import Any
@@ -37,10 +42,15 @@ from langgraph.types import RetryPolicy, Send, interrupt
 from ndis.application.chat import INVALID_LOCALITY_OPTION, provider_pending_question
 from ndis.application.research import (
     FETCH_MAX_ATTEMPTS,
+    AbnLookupError,
+    AbnNotConfiguredError,
     ExtractPageStage,
     ResearchDeps,
     ResearchState,
     TransientFetchError,
+    abn_lookup_stage,
+    abn_not_configured_stage,
+    abn_unavailable_stage,
     assess_stage,
     compose_dossier_stage,
     cross_check_stage,
@@ -81,9 +91,11 @@ def build_research_graph(
     streamed research turn shows what it is doing while it works. Events carry counts
     and URLs only — never page text."""
     fetch_attempts = {"n": 0}
+    abn_attempts = {"n": 0}
 
     def resolve_provider_node(state: ResearchState) -> dict[str, Any]:
         fetch_attempts["n"] = 0
+        abn_attempts["n"] = 0
         writer = get_stream_writer()
         query = state.get("abn") or state.get("name") or ""
         writer({"message": f"Resolving {query}"})
@@ -130,6 +142,26 @@ def build_research_graph(
         assert provider is not None, "register_facts runs only for a resolved provider"
         get_stream_writer()({"message": f"Reading register facts for ABN {provider.abn}"})
         result = register_facts_stage(deps, provider)
+        return {"findings": list(result.findings), "steps": [result.step]}
+
+    def abn_lookup_node(state: ResearchState) -> dict[str, Any]:
+        provider = state["provider"]
+        assert provider is not None, "abn_lookup runs only for a resolved provider"
+        get_stream_writer()({"message": "Checking the business register"})
+        registry = deps.abn_registry
+        if registry is None:
+            result = abn_not_configured_stage(deps, provider.abn)
+            return {"findings": list(result.findings), "steps": [result.step]}
+        try:
+            result = abn_lookup_stage(deps, provider.abn, registry)
+        except AbnNotConfiguredError:
+            result = abn_not_configured_stage(deps, provider.abn)
+        except AbnLookupError:
+            result = abn_unavailable_stage(deps, provider.abn)
+        except Exception as exc:
+            if not _retry_transient(exc, abn_attempts):
+                raise
+            result = abn_unavailable_stage(deps, provider.abn)
         return {"findings": list(result.findings), "steps": [result.step]}
 
     def list_pages_node(state: ResearchState) -> dict[str, Any]:
@@ -305,6 +337,7 @@ def build_research_graph(
     builder.add_node("resolve_provider", resolve_provider_node)
     builder.add_node("start_research", start_research_node)
     builder.add_node("register_facts", register_facts_node)
+    builder.add_node("abn_lookup", abn_lookup_node, retry_policy=_fetch_retry())
     builder.add_node("list_pages", list_pages_node, retry_policy=_fetch_retry())
     builder.add_node("extract_page", extract_page_node)
     builder.add_node("assess", assess_node)
@@ -326,6 +359,7 @@ def build_research_graph(
         },
     )
     builder.add_edge("start_research", "register_facts")
+    builder.add_edge("start_research", "abn_lookup")
     builder.add_edge("start_research", "list_pages")
     builder.add_conditional_edges(
         "list_pages", route_pages, {"extract_page": "extract_page", "assess": "assess"}

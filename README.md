@@ -101,6 +101,7 @@ conversation.
 | Source | Used for | Licence / credit (checked 2026-11-10) |
 | --- | --- | --- |
 | [NDIS Commission registered provider CSV](https://www.ndiscommission.gov.au/provider-registration/find-registered-provider/download-csv) | Provider source of record (providers, outlets, registration groups, status) | [CC BY 4.0 Australia](https://www.ndiscommission.gov.au/copyright-and-disclaimer) — "© Commonwealth of Australia" |
+| [ABR ABN Lookup web services](https://abr.business.gov.au/Tools/WebServices) (JSON `AbnDetails.aspx`) | Business-register facts for a researched provider: ABN status and its effective date, entity name and type, GST registration, main business location state and postcode | Free web services under the [ABN Lookup Web Services Agreement](https://abr.business.gov.au/Tools/WebServicesAgreement): relevant extracts may be provided "as is" and at your own risk, no Commonwealth endorsement may be implied, and withdrawn details must be deleted on notice. Requires a personal `ABN_LOOKUP_GUID`; unset, the source is skipped and the dossier says so |
 | [NDIS Support Catalogue 2026-27 (XLSX)](https://www.ndis.gov.au/providers/pricing-and-payments/pricing/what-support-catalogue) | Price limits, support item numbers, registration groups | NDIA website material under CC Attribution–NonCommercial 3.0 ([NDIA copyright page](https://www.ndis.gov.au/policies-rules-and-legal/using-our-websites-and-social-media/copyright)); attribute the NDIA |
 | [NDIS Pricing Arrangements and Price Limits 2025-26 v1.1 (PDF)](https://www.ndis.gov.au/providers/pricing-and-payments/pricing/pricing-arrangements) | The pricing-rule text the RAG index is built from | Same NDIA CC BY-NC 3.0 terms |
 | [Australian postcodes CSV](https://github.com/matthewproctor/australianpostcodes) (Matthew Proctor) | Postcode centroids for distance ranking, and the suburb-name gazetteer (the `Delivery Area` rows are the `localities` table behind `GET /providers?locality=` and the /ask suburb questions) | The source repository carries no licence file; the author describes the dataset as free and "regarded as public domain" |
@@ -108,8 +109,10 @@ conversation.
 
 The register is the provider source of record; the register does not record profession, so
 services come from the provider's own website and are only ever shown with the quoted
-evidence and the caveat sentence. Downloaded source data is never committed — only the
-fetch scripts are.
+evidence and the caveat sentence. The ABN Lookup facts (ticket 23) come from the Australian
+Business Register and are shown as `GET /meta`'s `abn_lookup_configured` allows: with no
+`ABN_LOOKUP_GUID` they are simply absent, stated in the dossier, with no request made.
+Downloaded source data is never committed — only the fetch scripts are.
 
 Two Python dependencies are worth naming: `pymupdf` (PDF chunking) is dual-licensed
 AGPL-3.0 or Artifex commercial — the only AGPL dependency — and `sqlite-vec` (the vector
@@ -145,7 +148,9 @@ build-time cache stays the local SQLite file. A server deployment (`NDIS_SERVER`
 ticket 40's cutover) reads Postgres only: it refuses to start without
 `NDIS_DATABASE_URL`, and the rule index and the query-time embedding cache follow the
 served database without `NDIS_RULE_INDEX_URL` — one URL (one fly secret) drives every
-database role.
+database role. `ABN_LOOKUP_GUID` (empty default) adds the
+Australian Business Register for a lookup's business-register facts (ticket 23); unset,
+that source is skipped and the dossier says so.
 
 **Public data** (downloads land in git-ignored `data/public/`, databases in `data/`).
 Measured 2026-11-10 on a fresh clone: register fetch ≈ 4 min, register load ≈ 12 s,

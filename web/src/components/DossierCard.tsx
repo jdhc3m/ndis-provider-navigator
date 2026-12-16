@@ -1,3 +1,5 @@
+import { Fragment } from 'react'
+
 import type { DossierOut, FindingOut } from '../api/client'
 import { formatAbn, formatDate, formatMoney } from '../format'
 import { Chip } from './Chip'
@@ -12,14 +14,26 @@ interface DossierCardProps {
   onRefresh: () => void
 }
 
+/** The business-register finding kinds the card names, in the order the rows display. */
+const ABR_FIELD_LABEL: Record<string, string> = {
+  abn_status: 'ABN status',
+  abn_status_effective_from: 'Status effective from',
+  entity_name: 'Entity name',
+  entity_type: 'Entity type',
+  gst_registration: 'GST registration',
+  main_business_location: 'Main business location',
+}
+
 /** One researched provider, in the order the ticket fixes: who they are (the register
- * rows), what their website says (service claims with their verbatim quotes), the
+ * rows), what the business register says (ticket 23, only when that source answered),
+ * what their website says (service claims with their verbatim quotes), the
  * catalogue limits for those services, the things to ask about (the neutral flags), and
  * how this was built (sources, dates, cached note, limits hit). The services caveat is
  * always visible whenever there are website-described services. */
 export function DossierCard({ dossier, cached, busy, onRefresh }: DossierCardProps) {
   const outlets = dossier.findings.filter((finding) => finding.kind === 'outlet')
   const groups = dossier.findings.filter((finding) => finding.kind === 'registration_group')
+  const abr = dossier.findings.filter((finding) => finding.source === 'abr')
   const website = dossier.findings.filter(
     (finding) => finding.source === 'website' && finding.kind === 'service',
   )
@@ -66,6 +80,13 @@ export function DossierCard({ dossier, cached, busy, onRefresh }: DossierCardPro
           </dd>
         </dl>
       </section>
+
+      {abr.length > 0 && (
+        <section aria-label="Business register" className="flex flex-col gap-2">
+          <h3 className="text-sm font-bold text-foreground">Business register</h3>
+          <BusinessRegister findings={abr} />
+        </section>
+      )}
 
       <section aria-label="What their website says" className="flex flex-col gap-2">
         <h3 className="text-sm font-bold text-foreground">What their website says</h3>
@@ -147,7 +168,10 @@ export function DossierCard({ dossier, cached, busy, onRefresh }: DossierCardPro
         <h3 className="text-sm font-bold text-foreground">How this was built</h3>
         <p className="text-muted-foreground">
           {register.length} register facts, {website.length} website claims and {catalogue.length}{' '}
-          catalogue items, observed {formatDate(dossier.observed_at)}.
+          catalogue items
+          {abr.some((finding) => finding.kind in ABR_FIELD_LABEL) &&
+            `, ${abr.length} business-register facts from the Australian Business Register`}
+          , observed {formatDate(dossier.observed_at)}.
           {cached && ' From cache, as of that date — the refresh button re-runs the research.'}
         </p>
         {dossier.limits_hit !== null && (
@@ -159,6 +183,36 @@ export function DossierCard({ dossier, cached, busy, onRefresh }: DossierCardPro
         )}
       </section>
     </article>
+  )
+}
+
+function BusinessRegister({ findings }: { findings: FindingOut[] }) {
+  if (findings.some((finding) => finding.kind === 'abr_not_configured')) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        The business register lookup is not configured, so its facts were not gathered. Everything
+        else in this dossier is unaffected.
+      </p>
+    )
+  }
+  if (findings.some((finding) => finding.kind === 'abr_unavailable')) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        The business register could not be reached, so its facts were not gathered. Everything else
+        in this dossier is unaffected.
+      </p>
+    )
+  }
+  const facts = findings.filter((finding) => finding.kind in ABR_FIELD_LABEL)
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
+      {facts.map((finding) => (
+        <Fragment key={finding.kind}>
+          <dt className="text-muted-foreground">{ABR_FIELD_LABEL[finding.kind]}</dt>
+          <dd>{finding.value}</dd>
+        </Fragment>
+      ))}
+    </dl>
   )
 }
 

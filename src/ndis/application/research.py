@@ -33,12 +33,16 @@ from ndis.domain.research import (
     MAX_PAGES,
     MAX_ROUNDS,
     RESEARCH_TTL_DAYS,
+    AbnDetails,
     Assessment,
     Dossier,
     Finding,
     ResearchCandidate,
     ResearchStatus,
     ServicePriceGroup,
+    abr_findings,
+    abr_not_configured_finding,
+    abr_unavailable_finding,
     assess,
     candidate_links,
     catalogue_finding,
@@ -75,6 +79,17 @@ RESEARCH_RUN_CONFIG: dict[str, object] = {
 class TransientFetchError(RuntimeError):
     """A page fetch failed for a reason that may clear: a timeout, a dropped connection or
     a 5xx answer. The fetch node raises it so the graph's RetryPolicy retries."""
+
+
+class AbnLookupError(RuntimeError):
+    """The ABN Lookup answer could not be read: a malformed body, or a body that is not a
+    business-entity record (an unknown ABN or a rejected GUID). Never retried, and never
+    carrying the GUID or the raw body in its message."""
+
+
+class AbnNotConfiguredError(RuntimeError):
+    """No ABN Lookup GUID is configured, so no request is made and the run records the
+    not-configured finding instead."""
 
 
 @dataclass(frozen=True)
@@ -119,6 +134,19 @@ class FindingCache(Protocol):
         ...
 
 
+class AbnRegistry(Protocol):
+    """The business-register port: the ABN Lookup facts for one ABN.
+
+    Raises ``AbnNotConfiguredError`` when no GUID is configured, ``TransientFetchError``
+    when the service may be reached again, and ``AbnLookupError`` when the answer cannot be
+    read. Implemented by ``adapters/abn_lookup.py``.
+    """
+
+    def details(self, abn: str) -> AbnDetails:
+        """The ABR facts for one ABN. Never carries the GUID in a raised error."""
+        ...
+
+
 @dataclass(frozen=True)
 class ResearchDeps:
     """The research use-case dependencies every stage and graph node receives."""
@@ -129,6 +157,7 @@ class ResearchDeps:
     pages: ResearchPageStore
     service_search: SearchSupportItems
     cache: FindingCache
+    abn_registry: AbnRegistry | None = None
     ttl_days: int = RESEARCH_TTL_DAYS
     max_pages: int = MAX_PAGES
     max_rounds: int = MAX_ROUNDS
@@ -299,6 +328,45 @@ def register_facts_stage(deps: ResearchDeps, provider: Provider) -> RegisterFact
         f"{len(findings)} register findings",
     )
     return RegisterFactsStage(findings, step)
+
+
+@dataclass(frozen=True)
+class AbnLookupStage:
+    findings: tuple[Finding, ...]
+    step: Step
+
+
+def abn_lookup_stage(deps: ResearchDeps, abn: str, registry: AbnRegistry) -> AbnLookupStage:
+    """The business-register facts for one ABN through the ``AbnRegistry`` port. A transient
+    failure raises so the graph's RetryPolicy retries; the final attempt degrades to
+    ``abn_unavailable_stage`` in the node instead of failing the whole run."""
+    started = deps.clock()
+    details = registry.details(abn)
+    findings = abr_findings(details, deps.today())
+    step = _stage_step(
+        deps, "abn_lookup", started, f"ABN {abn}", f"{len(findings)} business-register findings"
+    )
+    return AbnLookupStage(findings, step)
+
+
+def abn_not_configured_stage(deps: ResearchDeps, abn: str) -> AbnLookupStage:
+    """The degraded result when no ABN Lookup GUID is configured: one not-configured
+    finding, no request, everything else in the dossier untouched."""
+    started = deps.clock()
+    findings = (abr_not_configured_finding(abn, deps.today()),)
+    step = _stage_step(
+        deps, "abn_lookup", started, f"ABN {abn}", "business register not configured"
+    )
+    return AbnLookupStage(findings, step)
+
+
+def abn_unavailable_stage(deps: ResearchDeps, abn: str) -> AbnLookupStage:
+    """The degraded result after the business-register retries are spent (or its answer could
+    not be read): one unavailable finding, everything else in the dossier untouched."""
+    started = deps.clock()
+    findings = (abr_unavailable_finding(abn, deps.today()),)
+    step = _stage_step(deps, "abn_lookup", started, f"ABN {abn}", "business register unavailable")
+    return AbnLookupStage(findings, step)
 
 
 @dataclass(frozen=True)

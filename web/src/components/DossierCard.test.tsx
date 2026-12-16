@@ -6,6 +6,8 @@ import { ChatPage } from './ChatPage'
 import type { ChatOut, ChatStreamHandlers, NavigatorApi } from '../api/client'
 import {
   DOSSIER,
+  DOSSIER_ABR_NOT_CONFIGURED,
+  DOSSIER_ABR_UNAVAILABLE,
   META,
   PENDING_PROVIDER,
   REPLY_DOSSIER,
@@ -102,6 +104,57 @@ describe('the dossier card (ticket 22)', () => {
     expect(screen.getByText(/services come from the provider's website/)).toBeInTheDocument()
     expect(screen.getByText(/193\.99/)).toBeInTheDocument()
     expect(screen.queryByText(/From cache/)).toBeNull()
+  })
+
+  it('shows the business register facts when the lookup answered', async () => {
+    const user = userEvent.setup()
+    const driver = drivenClient()
+    await sendLookup(user, driver.client)
+    driver.answer(REPLY_DOSSIER)
+    const card = await screen.findByRole('article', { name: /Example Therapy Pty Ltd/ })
+    const abr = within(card).getByRole('region', { name: 'Business register' })
+    expect(within(abr).getByText('ABN status')).toBeInTheDocument()
+    expect(within(abr).getByText('Active')).toBeInTheDocument()
+    expect(within(abr).getByText('Entity name')).toBeInTheDocument()
+    expect(within(abr).getByText('EXAMPLE THERAPY PTY LTD')).toBeInTheDocument()
+    expect(within(abr).getByText('Entity type')).toBeInTheDocument()
+    expect(within(abr).getByText('Australian Private Company')).toBeInTheDocument()
+    expect(within(abr).getByText('GST registration')).toBeInTheDocument()
+    expect(within(abr).getByText('Main business location')).toBeInTheDocument()
+    expect(within(abr).getByText('QLD 4101')).toBeInTheDocument()
+    // The business register is named as a source in the built section.
+    const built = within(card).getByRole('region', { name: 'How this dossier was built' })
+    expect(within(built).getByText(/the Australian Business Register/)).toBeInTheDocument()
+  })
+
+  it('says the business register is not configured in plain words', async () => {
+    const user = userEvent.setup()
+    const driver = drivenClient()
+    await sendLookup(user, driver.client)
+    driver.answer({ ...REPLY_DOSSIER, dossier: DOSSIER_ABR_NOT_CONFIGURED })
+    const card = await screen.findByRole('article', { name: /Example Therapy Pty Ltd/ })
+    const abr = within(card).getByRole('region', { name: 'Business register' })
+    expect(within(abr).getByText(/lookup is not configured/)).toBeInTheDocument()
+    expect(
+      within(abr).getByText(/Everything else in this dossier is unaffected/),
+    ).toBeInTheDocument()
+    // The rest of the dossier is still shown.
+    expect(within(card).getByText('Approved')).toBeInTheDocument()
+    expect(within(card).getByText('Therapeutic Supports')).toBeInTheDocument()
+  })
+
+  it('says the business register could not be reached in plain words', async () => {
+    const user = userEvent.setup()
+    const driver = drivenClient()
+    await sendLookup(user, driver.client)
+    driver.answer({ ...REPLY_DOSSIER, dossier: DOSSIER_ABR_UNAVAILABLE })
+    const card = await screen.findByRole('article', { name: /Example Therapy Pty Ltd/ })
+    const abr = within(card).getByRole('region', { name: 'Business register' })
+    expect(within(abr).getByText(/could not be reached/)).toBeInTheDocument()
+    expect(
+      within(abr).getByText(/Everything else in this dossier is unaffected/),
+    ).toBeInTheDocument()
+    expect(within(card).getByText('Approved')).toBeInTheDocument()
   })
 
   it('shows the cached note when the resolve step served the cache', async () => {

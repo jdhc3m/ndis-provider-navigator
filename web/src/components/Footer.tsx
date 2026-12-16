@@ -20,8 +20,14 @@ export function Footer({ meta }: { meta: MetaOut | null }) {
             ? ` (snapshot ${formatDate(meta.register_snapshot_date)})`
             : ''}
           ; {meta?.catalogue_title ?? 'the NDIS support catalogue'};{' '}
-          {meta?.pricing_document ?? 'the NDIS pricing arrangements document'}; provider websites,
+          {meta?.pricing_document ?? 'the NDIS pricing arrangements document'}; the Australian
+          Business Register&apos;s ABN Lookup
+          {meta && !meta.abn_lookup_configured ? ' (not configured)' : ''}; provider websites,
           quoted verbatim with the fetch date.
+        </p>
+        <p>
+          ABN Lookup data is provided by the Australian Business Register &quot;as is&quot; and at
+          your own risk, and its use here does not imply any Commonwealth endorsement of this page.
         </p>
       </div>
     </footer>
