@@ -147,8 +147,8 @@ the query-time embedding cache moves into the same database with it, while the
 build-time cache stays the local SQLite file. A server deployment (`NDIS_SERVER`,
 ticket 40's cutover) reads Postgres only: it refuses to start without
 `NDIS_DATABASE_URL`, and the rule index and the query-time embedding cache follow the
-served database without `NDIS_RULE_INDEX_URL` — one URL (one fly secret) drives every
-database role. `ABN_LOOKUP_GUID` (empty default) adds the
+served database without `NDIS_RULE_INDEX_URL` — one URL drives every database role
+(Secret Manager `ndis-database-url` on the served Cloud Run deployment, ticket 41). `ABN_LOOKUP_GUID` (empty default) adds the
 Australian Business Register for a lookup's business-register facts (ticket 23); unset,
 that source is skipped and the dossier says so.
 

@@ -5,8 +5,9 @@ tool — the owner-gated live check with `ABN_LOOKUP_GUID` remains; see "In prog
 00–18 and 25 are on `main` with green CI; the board carries the remaining
 LangGraph tickets 22–24 (issues #61–#63, research in the chat, ABN lookup
 tool, model-driven agent), 26–33 (#76–#83, the deployment
-phase — see `docs/deploy.md`, decided with the owner 2026-11-24: Fly.io,
-fully public, \$15/mo provider spend cap, derive-and-ship data) and the
+phase — see `docs/deploy.md`, decided with the owner 2026-11-24 (Fly.io) and
+2026-12-16 (Cloud Run, ticket 41: serving moved off Fly — "Decision 2026-12-16"
+below), fully public, \$15/mo provider spend cap, derive-and-ship data) and the
 Postgres migration epic 34–40 (#86–#92, "Decision 2026-12-14" below — 36–40
 merged, 35 owner-blocked).
 Tickets 14 and 15 each consumed a full day; the owner approved process cuts
@@ -153,6 +154,20 @@ conveyor:
   when no open PR remains: lowest open unblocked ticket, `postgres-migration`
   epic first. One cycle at a time; a failed cycle cools down 12h; pause with
   `~/NDIS/conveyor.pause` (rm to resume); log at `~/NDIS/conveyor.log`.
+
+## Decision 2026-12-16: Cloud Run serving (ticket 41, issue #105)
+
+Owner decided the serving side moves to **Google Cloud Run**, retiring Fly.io:
+the database and LLM key already lived on Google after the Postgres epic, so
+one platform runs everything. File artifacts (register CSV, pages/,
+extraction/) move from the Fly volume to a read-only GCS bucket mounted via
+the GCS FUSE CSI driver at `/data`; the database connection becomes the
+Cloud SQL unix socket (`/cloudsql/` — no public IP, no allowlist, no
+`sslmode=verify-full` client setup); secrets move from `fly secrets` to
+Secret Manager (`secretKeyRef` in `deploy/service.yaml`); CI deploys via
+`scripts/deploy_cloud_run.sh` on merge to `main`. `fly.toml` is deleted;
+`docs/deploy.md` is rewritten; the runbooks' Fly connectivity sections are
+reconciled. Part of the "Migrate to Postgree database" project.
 
 ## Decision 2026-11-09: ticket 09 is a React/TypeScript front end, not Streamlit
 
@@ -769,8 +784,9 @@ updated. Facts the Builder of ticket 09 needs:
   `NDIS_RULE_INDEX_URL` overrides; a local Postgres process without `NDIS_SERVER`
   keeps the sqlite-vec selection — pinned by test, so no local/dev behaviour moved).
   `GET /meta` gains `database: "postgres"|"sqlite"` (schema.d.ts regenerated, web
-  check green); `fly.toml` keeps only `NDIS_SERVER=1` + the file-artifact paths —
-  the databases all live behind the `NDIS_DATABASE_URL` fly secret. Docs: AGENTS.md
+  check green); the served deployment keeps only `NDIS_SERVER=1` + the file-artifact
+  paths — the databases all live behind the `NDIS_DATABASE_URL` secret (fly secret
+  then, Secret Manager since ticket 41). Docs: AGENTS.md
   env facts, README (env paragraph, "Serving from Postgres" runbook, corrected the
   stale chat-memory Not-built-yet bullet), deploy.md (architecture, volume layout,
   secrets, runbook), `.env.example`; scope notes reconciled on #76/#77. Measured:
