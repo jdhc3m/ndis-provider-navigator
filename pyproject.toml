@@ -59,9 +59,10 @@ files = ["src/ndis/domain", "src/ndis/application"]
 [tool.pytest.ini_options]
 testpaths = ["tests", "evals"]
 pythonpath = ["."]
-addopts = "-ra --strict-markers -m 'not slow' --cov=ndis.domain --cov=ndis.application --cov-report=term-missing --cov-fail-under=80"
+addopts = "-ra --strict-markers -m 'not slow and not smoke' --cov=ndis.domain --cov=ndis.application --cov-report=term-missing --cov-fail-under=80"
 markers = [
     "eval: model-backed evaluation requiring a personal API key",
+    "smoke: live endpoint sentinel (three golden intent parses plus one embedding); deselected by the default run and the eval gate, run explicitly with uv run pytest -m smoke --no-cov",
     "slow: register-backed eval suite replaying the full data snapshot; deselected by the default run, selected by the pre-push gate (uv run pytest -m eval --no-cov)",
 ]
 
