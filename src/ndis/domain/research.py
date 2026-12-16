@@ -19,6 +19,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from ndis.domain.answer import CAVEAT_SERVICES
 from ndis.domain.entities import Outlet, Provider, SupportItem
+from ndis.domain.entity_resolution import normalise_name
 from ndis.domain.extraction import (
     MAX_EVIDENCE_CHARS,
     MIN_EVIDENCE_CHARS,
@@ -53,6 +54,11 @@ LINK_PATH_HINTS = ("services", "ndis", "supports", "about")
 FLAG_REGISTRATION_REVOKED = "The register lists this provider's registration as revoked."
 FLAG_REGISTRATION_EXPIRING = "The provider's registration expires within 90 days."
 FLAG_NO_WEBSITE_EVIDENCE = "No website evidence was found for this provider."
+FLAG_ABN_NOT_ACTIVE = "The Australian Business Register does not list this ABN as active."
+FLAG_ABR_NAME_MISMATCH = (
+    "The Australian Business Register lists a different entity name from the business and "
+    "legal names on the NDIS register."
+)
 NO_MATCHING_GROUP_TEMPLATE = (
     "The website describes {service}. The register does not list a matching registration "
     "group for this ABN. Registration is not required for every participant, so this is "
@@ -69,11 +75,26 @@ class ResearchStatus(StrEnum):
 
 
 class FindingSource(StrEnum):
-    """Where a finding came from: the register, the provider's website or the catalogue."""
+    """Where a finding came from: the NDIS register, the provider's website, the catalogue,
+    or the Australian Business Register (ABR)."""
 
     REGISTER = "register"
     WEBSITE = "website"
     CATALOGUE = "catalogue"
+    ABR = "abr"
+
+
+# The business-register finding kinds (source ``ABR``): the facts the dossier records, and
+# the two degraded kinds a run leaves when the register is not configured or unreachable.
+ABR_KIND_STATUS = "abn_status"
+ABR_KIND_STATUS_EFFECTIVE_FROM = "abn_status_effective_from"
+ABR_KIND_ENTITY_NAME = "entity_name"
+ABR_KIND_ENTITY_TYPE = "entity_type"
+ABR_KIND_GST = "gst_registration"
+ABR_KIND_LOCATION = "main_business_location"
+ABR_KIND_NOT_CONFIGURED = "abr_not_configured"
+ABR_KIND_UNAVAILABLE = "abr_unavailable"
+ABR_NOT_REGISTERED = "Not registered"
 
 
 @dataclass(frozen=True)
@@ -126,6 +147,21 @@ class ResearchCandidate:
         place = ", ".join(part for part in (self.suburb, self.state) if part)
         base = f"{self.business_name} ({self.abn})"
         return f"{base} — {place}" if place else base
+
+
+@dataclass(frozen=True)
+class AbnDetails:
+    """The Australian Business Register's facts for one ABN, as the ABN Lookup JSON service
+    returns them. Every field but the status may be blank (a suppressed ABN)."""
+
+    abn: str
+    status: str
+    status_effective_from: date | None
+    entity_name: str
+    entity_type: str
+    gst_from: date | None
+    state: str | None
+    postcode: str | None
 
 
 @dataclass(frozen=True)
@@ -228,6 +264,70 @@ def catalogue_finding(abn: str, item_number: str, observed_at: date) -> Finding:
     return Finding(abn, FindingSource.CATALOGUE, "support_item", item_number, observed_at)
 
 
+def abr_findings(details: AbnDetails, observed_at: date) -> tuple[Finding, ...]:
+    """The business-register facts a dossier records: the ABN status with its effective
+    date, the entity name and type, the GST registration, and the main business location.
+    A blank optional field is omitted; the finding shape is the same as every other source."""
+    findings = [
+        Finding(details.abn, FindingSource.ABR, ABR_KIND_STATUS, details.status, observed_at),
+    ]
+    if details.status_effective_from is not None:
+        findings.append(
+            Finding(
+                details.abn,
+                FindingSource.ABR,
+                ABR_KIND_STATUS_EFFECTIVE_FROM,
+                details.status_effective_from.isoformat(),
+                observed_at,
+            )
+        )
+    if details.entity_name:
+        findings.append(
+            Finding(
+                details.abn,
+                FindingSource.ABR,
+                ABR_KIND_ENTITY_NAME,
+                details.entity_name,
+                observed_at,
+            )
+        )
+    if details.entity_type:
+        findings.append(
+            Finding(
+                details.abn,
+                FindingSource.ABR,
+                ABR_KIND_ENTITY_TYPE,
+                details.entity_type,
+                observed_at,
+            )
+        )
+    gst = ABR_NOT_REGISTERED if details.gst_from is None else details.gst_from.isoformat()
+    findings.append(Finding(details.abn, FindingSource.ABR, ABR_KIND_GST, gst, observed_at))
+    if details.state and details.postcode:
+        findings.append(
+            Finding(
+                details.abn,
+                FindingSource.ABR,
+                ABR_KIND_LOCATION,
+                f"{details.state} {details.postcode}",
+                observed_at,
+            )
+        )
+    return tuple(findings)
+
+
+def abr_not_configured_finding(abn: str, observed_at: date) -> Finding:
+    """The one finding a run leaves when no ABN Lookup GUID is configured: no lookup was
+    attempted, and everything else in the dossier is unaffected."""
+    return Finding(abn, FindingSource.ABR, ABR_KIND_NOT_CONFIGURED, "", observed_at)
+
+
+def abr_unavailable_finding(abn: str, observed_at: date) -> Finding:
+    """The one finding a run leaves when the ABN Lookup service could not be read after the
+    retries were spent: the facts are unavailable, and everything else is unaffected."""
+    return Finding(abn, FindingSource.ABR, ABR_KIND_UNAVAILABLE, "", observed_at)
+
+
 def merge_findings(existing: Sequence[Finding], incoming: Sequence[Finding]) -> list[Finding]:
     """The state reducer over findings: the two lists merged, one finding per
     ``(abn, source, kind, value)`` key, in a deterministic order. Two pages that claim the
@@ -315,17 +415,43 @@ def unmatched_service_flags(services: Iterable[Service], provider: Provider) -> 
     return tuple(flags)
 
 
+def abr_flags(provider: Provider, findings: Iterable[Finding]) -> tuple[str, ...]:
+    """The neutral flags the business-register facts imply: the ABN is not active, and the
+    ABR entity name matches neither the business name nor the legal name on the NDIS
+    register after normalisation (so a name differing only by "PTY LTD" or case does not
+    flag). No ABR facts — including the not-configured or unavailable markers — give no flag."""
+    abr = [finding for finding in findings if finding.source is FindingSource.ABR]
+    status = next((finding.value for finding in abr if finding.kind == ABR_KIND_STATUS), None)
+    entity_name = next(
+        (finding.value for finding in abr if finding.kind == ABR_KIND_ENTITY_NAME), None
+    )
+    flags: list[str] = []
+    if status is not None and status != "Active":
+        flags.append(FLAG_ABN_NOT_ACTIVE)
+    if entity_name:
+        abr_key = normalise_name(entity_name)
+        register_keys = {
+            normalise_name(provider.business_name),
+            normalise_name(provider.legal_name),
+        }
+        if abr_key not in register_keys:
+            flags.append(FLAG_ABR_NAME_MISMATCH)
+    return tuple(flags)
+
+
 def cross_check_flags(
     provider: Provider,
     findings: Sequence[Finding],
     today: date,
 ) -> tuple[str, ...]:
     """Every neutral flag for one provider: registration revoked / expiring, no website
-    evidence, and the no-matching-group sentence for each unmatched website service."""
+    evidence, the no-matching-group sentence for each unmatched website service, and the
+    business-register flags (an inactive ABN, a mismatched entity name)."""
     flags = list(registration_flags(provider, today))
     if not has_website_evidence(findings):
         flags.append(FLAG_NO_WEBSITE_EVIDENCE)
     flags.extend(unmatched_service_flags(website_services(findings), provider))
+    flags.extend(abr_flags(provider, findings))
     return tuple(flags)
 
 

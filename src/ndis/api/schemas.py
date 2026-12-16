@@ -534,6 +534,7 @@ class MetaOut(BaseModel):
     tracing: TracingOut
     chat_memory: str
     database: str
+    abn_lookup_configured: bool
 
 
 class ChatIn(BaseModel):

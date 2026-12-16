@@ -13,6 +13,7 @@ export const META: MetaOut = {
   tracing: { configured: true, url: 'https://traces.example.org' },
   chat_memory: 'in_memory',
   database: 'sqlite',
+  abn_lookup_configured: true,
 }
 
 /** `/meta` on a machine with no model key, no data and no tracing. */
@@ -28,4 +29,5 @@ export const META_UNCONFIGURED: MetaOut = {
   tracing: { configured: false, url: null },
   chat_memory: 'in_memory',
   database: 'sqlite',
+  abn_lookup_configured: false,
 }

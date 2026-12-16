@@ -3,7 +3,7 @@ import { THREAD_ID } from './chat'
 
 /** The dossier of a provider-lookup turn (ticket 22): fictitious fixture data, in the
  * section order the card shows — register facts, website claims with verbatim quotes,
- * catalogue price groups, neutral flags. */
+ * catalogue price groups, neutral flags, business-register facts (ticket 23). */
 export const DOSSIER: DossierOut = {
   abn: '11111111111',
   business_name: 'Example Therapy Pty Ltd',
@@ -25,6 +25,12 @@ export const DOSSIER: DossierOut = {
       'https://example.org/example-therapy/services',
     ),
     finding('catalogue', 'support_item', '15_056_0128_1_3'),
+    finding('abr', 'abn_status', 'Active'),
+    finding('abr', 'abn_status_effective_from', '2000-07-01'),
+    finding('abr', 'entity_name', 'EXAMPLE THERAPY PTY LTD'),
+    finding('abr', 'entity_type', 'Australian Private Company'),
+    finding('abr', 'gst_registration', '2000-07-01'),
+    finding('abr', 'main_business_location', 'QLD 4101'),
   ],
   flags: [
     'The website describes occupational_therapy. The register does not list a matching registration group for this ABN. Registration is not required for every participant, so this is something to ask the provider about, not a finding of wrongdoing.',
@@ -92,6 +98,24 @@ export const DOSSIER_NO_WEBSITE: DossierOut = {
   services: [],
   prices: [],
   caveat: null,
+}
+
+/** The same dossier with no ABN Lookup GUID configured: one not-configured marker. */
+export const DOSSIER_ABR_NOT_CONFIGURED: DossierOut = {
+  ...DOSSIER,
+  findings: [
+    ...DOSSIER.findings.filter((finding) => finding.source !== 'abr'),
+    finding('abr', 'abr_not_configured', ''),
+  ],
+}
+
+/** The same dossier when the business register could not be reached: one unavailable marker. */
+export const DOSSIER_ABR_UNAVAILABLE: DossierOut = {
+  ...DOSSIER,
+  findings: [
+    ...DOSSIER.findings.filter((finding) => finding.source !== 'abr'),
+    finding('abr', 'abr_unavailable', ''),
+  ],
 }
 
 /** The answer of a lookup turn: the research steps, no executed sections. */

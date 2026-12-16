@@ -28,3 +28,4 @@ One line per merged ticket: date, ticket, note, PR.
 - 2026-12-14 — 21 Provider research graph: parallel tools, a loop and a findings cache — [note](21-research-graph.md) — [PR #100](https://github.com/jdhc3m/ndis-provider-navigator/pull/100)
 - 2026-12-14 — 40 Cutover: Postgres default for server deployments, deploy tickets adjusted, docs — [note](40-postgres-cutover.md) — PR #101
 - 2026-12-15 — 22 Research inside the chat: routing, subgraph and the dossier card — [note](22-research-in-chat.md) — [PR #102](https://github.com/jdhc3m/ndis-provider-navigator/pull/102)
+- 2026-12-16 — 23 ABN Lookup as a research tool — [note](23-abn-lookup.md) — [PR #104](https://github.com/jdhc3m/ndis-provider-navigator/pull/104)

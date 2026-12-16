@@ -5,14 +5,21 @@ from datetime import date, timedelta
 
 from ndis.domain.entities import AddressParts, Outlet, Provider, RegistrationGroup
 from ndis.domain.research import (
+    FLAG_ABN_NOT_ACTIVE,
+    FLAG_ABR_NAME_MISMATCH,
     FLAG_NO_WEBSITE_EVIDENCE,
     FLAG_REGISTRATION_EXPIRING,
     FLAG_REGISTRATION_REVOKED,
     LIMIT_MAX_PAGES,
     LIMIT_MAX_ROUNDS,
+    AbnDetails,
     Finding,
     FindingSource,
     ResearchStatus,
+    abr_findings,
+    abr_flags,
+    abr_not_configured_finding,
+    abr_unavailable_finding,
     assess,
     candidate_links,
     catalogue_finding,
@@ -177,6 +184,103 @@ def test_no_matching_group_flag_exact_wording() -> None:
 def test_matching_group_has_no_flag() -> None:
     provider = make_provider(groups=("Therapeutic Supports",))
     assert unmatched_service_flags([Service.OCCUPATIONAL_THERAPY], provider) == ()
+
+
+# --- Business register (ABR) facts and flags -------------------------------------------------
+
+
+def abn_details(*, status: str = "Active", entity_name: str = "ACME CARE PTY LTD") -> AbnDetails:
+    return AbnDetails(
+        abn="10000000001",
+        status=status,
+        status_effective_from=date(2000, 7, 1),
+        entity_name=entity_name,
+        entity_type="Australian Private Company",
+        gst_from=date(2000, 7, 1),
+        state="QLD",
+        postcode="4101",
+    )
+
+
+def test_abr_findings_record_each_fact_with_the_observed_date() -> None:
+    findings = abr_findings(abn_details(), TODAY)
+    assert all(finding.source is FindingSource.ABR for finding in findings)
+    assert all(finding.observed_at == TODAY for finding in findings)
+    values = {(finding.kind, finding.value) for finding in findings}
+    assert ("abn_status", "Active") in values
+    assert ("abn_status_effective_from", "2000-07-01") in values
+    assert ("entity_name", "ACME CARE PTY LTD") in values
+    assert ("entity_type", "Australian Private Company") in values
+    assert ("gst_registration", "2000-07-01") in values
+    assert ("main_business_location", "QLD 4101") in values
+
+
+def test_abr_findings_mark_an_unregistered_gst_and_omit_blank_optionals() -> None:
+    details = AbnDetails(
+        abn="10000000001",
+        status="Cancelled",
+        status_effective_from=None,
+        entity_name="",
+        entity_type="",
+        gst_from=None,
+        state=None,
+        postcode=None,
+    )
+    values = {(finding.kind, finding.value) for finding in abr_findings(details, TODAY)}
+    assert values == {("abn_status", "Cancelled"), ("gst_registration", "Not registered")}
+
+
+def test_abn_not_active_flag_exact_wording() -> None:
+    flags = abr_flags(make_provider(), abr_findings(abn_details(status="Cancelled"), TODAY))
+    assert flags == (FLAG_ABN_NOT_ACTIVE,)
+    assert FLAG_ABN_NOT_ACTIVE == (
+        "The Australian Business Register does not list this ABN as active."
+    )
+
+
+def test_active_abn_with_a_matching_name_has_no_flag() -> None:
+    assert abr_flags(make_provider(), abr_findings(abn_details(), TODAY)) == ()
+
+
+def test_abr_name_mismatch_flag_exact_wording() -> None:
+    flags = abr_flags(
+        make_provider(), abr_findings(abn_details(entity_name="ZETA HOLDINGS PTY LTD"), TODAY)
+    )
+    assert flags == (FLAG_ABR_NAME_MISMATCH,)
+    assert FLAG_ABR_NAME_MISMATCH == (
+        "The Australian Business Register lists a different entity name from the business and "
+        "legal names on the NDIS register."
+    )
+
+
+def test_a_name_differing_only_by_pty_ltd_or_case_does_not_flag() -> None:
+    provider = make_provider()  # business "Acme Care", legal "ACME CARE PTY LTD"
+    for name in ("Acme Care", "ACME CARE PTY LTD", "acme care pty ltd", "The Acme Care Pty Ltd"):
+        assert abr_flags(provider, abr_findings(abn_details(entity_name=name), TODAY)) == ()
+
+
+def test_an_inactive_abn_and_a_mismatched_name_both_flag() -> None:
+    flags = abr_flags(
+        make_provider(),
+        abr_findings(abn_details(status="Cancelled", entity_name="Other Co"), TODAY),
+    )
+    assert flags == (FLAG_ABN_NOT_ACTIVE, FLAG_ABR_NAME_MISMATCH)
+
+
+def test_the_degraded_markers_give_no_flag() -> None:
+    not_configured = (abr_not_configured_finding("10000000001", TODAY),)
+    unavailable = (abr_unavailable_finding("10000000001", TODAY),)
+    assert abr_flags(make_provider(), not_configured) == ()
+    assert abr_flags(make_provider(), unavailable) == ()
+    assert abr_flags(make_provider(), [website_finding_for()]) == ()
+
+
+def test_cross_check_carries_the_business_register_flags() -> None:
+    findings = [*register_findings(make_provider(), (), TODAY), website_finding_for()]
+    findings.extend(abr_findings(abn_details(status="Cancelled", entity_name="Other Co"), TODAY))
+    flags = cross_check_flags(make_provider(), findings, TODAY)
+    assert FLAG_ABN_NOT_ACTIVE in flags
+    assert FLAG_ABR_NAME_MISMATCH in flags
 
 
 # --- Merge, services, TTL --------------------------------------------------------------------

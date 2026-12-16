@@ -7,9 +7,11 @@ from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
 
+import httpx
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 
+from ndis.adapters.abn_lookup import AbnLookupRegistry
 from ndis.adapters.graphs.research_graph import build_research_graph
 from ndis.application.catalogue import ServiceSearchResult
 from ndis.application.extraction import BudgetExhausted, LlmRequest, LlmResult
@@ -23,8 +25,10 @@ from ndis.application.research import (
 from ndis.domain.entities import AddressParts, Provider, RegistrationGroup
 from ndis.domain.extraction import StoredPage, TokenBudget
 from ndis.domain.research import (
+    FLAG_ABN_NOT_ACTIVE,
     FLAG_NO_WEBSITE_EVIDENCE,
     LIMIT_MAX_ROUNDS,
+    AbnDetails,
     Finding,
     FindingSource,
     ResearchStatus,
@@ -149,6 +153,50 @@ class FakeSearch:
         return ServiceSearchResult(phrase, tuple(SEED_SUPPORT_ITEMS))
 
 
+def active_details(
+    abn: str = "10000000001", *, entity_name: str = "ACME CARE PTY LTD"
+) -> AbnDetails:
+    return AbnDetails(
+        abn=abn,
+        status="Active",
+        status_effective_from=date(2000, 7, 1),
+        entity_name=entity_name,
+        entity_type="Australian Private Company",
+        gst_from=date(2000, 7, 1),
+        state="QLD",
+        postcode="4010",
+    )
+
+
+class FakeAbnRegistry:
+    """A business-register double: returns canned details, or raises on request.
+
+    ``fail_times`` makes the first calls raise ``TransientFetchError`` (a flaky service);
+    ``calls`` counts every ``details`` invocation so the retry cap and the not-configured
+    short-circuit can be asserted.
+    """
+
+    def __init__(
+        self,
+        details: AbnDetails | None = None,
+        *,
+        error: Exception | None = None,
+        fail_times: int = 0,
+    ) -> None:
+        self._details = details if details is not None else active_details()
+        self._error = error
+        self._fail_times = fail_times
+        self.calls = 0
+
+    def details(self, abn: str) -> AbnDetails:
+        self.calls += 1
+        if self._fail_times and self.calls <= self._fail_times:
+            raise TransientFetchError("business register transient")
+        if self._error is not None:
+            raise self._error
+        return self._details
+
+
 def claim(service: str, quote: str, confidence: float = 1.0) -> dict[str, object]:
     return {"service": service, "evidence_quote": quote, "confidence": confidence}
 
@@ -158,6 +206,7 @@ def make_deps(
     pages: FakePages,
     client: ScriptedClient,
     cache: FakeCache | None = None,
+    abn_registry: object | None = None,
 ) -> ResearchDeps:
     return ResearchDeps(
         client=client,
@@ -166,6 +215,7 @@ def make_deps(
         pages=pages,  # type: ignore[arg-type]
         service_search=FakeSearch(),  # type: ignore[arg-type]
         cache=cache or FakeCache(),  # type: ignore[arg-type]
+        abn_registry=abn_registry,  # type: ignore[arg-type]
         today=lambda: TODAY,
     )
 
@@ -437,6 +487,101 @@ def test_cache_receives_no_quote_over_400_chars_and_no_page_text() -> None:
         assert finding.quote is None or len(finding.quote) <= 400
         for field in (finding.value, finding.quote or "", finding.url or ""):
             assert "filler sentence about our services" not in field
+
+
+class _CountingAbnTransport:
+    """A MockTransport handler that records every request; the not-configured path sends none."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        return httpx.Response(200, text="callback({})")
+
+
+def test_all_three_sources_run_and_their_findings_are_present() -> None:
+    provider = make_provider()
+    page = stored_page(provider.abn, "https://acme.example/", OT_QUOTE)
+    providers = FakeProviders({provider.abn: provider}, {})
+    pages = FakePages(stored={provider.abn: (page,)})
+    client = ScriptedClient({OT_QUOTE: [claim("occupational_therapy", OT_QUOTE)]})
+    registry = FakeAbnRegistry(active_details())
+    result, final = run(
+        make_deps(providers, pages, client, abn_registry=registry), abn=provider.abn
+    )
+    dossier = result.dossier
+    assert dossier is not None
+    sources = {finding.source for finding in dossier.findings}
+    assert {FindingSource.REGISTER, FindingSource.WEBSITE, FindingSource.ABR} <= sources
+    kinds = [step.kind for step in final["steps"]]
+    # The three sources run once each, in the one sources super-step.
+    assert kinds.count("register_facts") == 1
+    assert kinds.count("abn_lookup") == 1
+    assert kinds.count("list_pages") == 1
+    assert registry.calls == 1  # one call per research run
+
+
+def test_a_business_register_timeout_degrades_without_touching_the_other_sources() -> None:
+    provider = make_provider()
+    page = stored_page(provider.abn, "https://acme.example/", OT_QUOTE)
+    providers = FakeProviders({provider.abn: provider}, {})
+    pages = FakePages(stored={provider.abn: (page,)})
+    client = ScriptedClient({OT_QUOTE: [claim("occupational_therapy", OT_QUOTE)]})
+    registry = FakeAbnRegistry(error=TransientFetchError("business register down"))
+    result, _ = run(make_deps(providers, pages, client, abn_registry=registry), abn=provider.abn)
+    dossier = result.dossier
+    assert dossier is not None
+    assert registry.calls == 3  # the retry cap, then the degrade
+    assert any(
+        finding.source is FindingSource.ABR and finding.kind == "abr_unavailable"
+        for finding in dossier.findings
+    )
+    # The register and website findings are untouched, and no misleading flag appears.
+    assert [service.value for service in dossier.services] == ["occupational_therapy"]
+    assert any(
+        finding.kind == "status" and finding.value == "Approved" for finding in dossier.findings
+    )
+    assert FLAG_NO_WEBSITE_EVIDENCE not in dossier.flags
+    assert FLAG_ABN_NOT_ACTIVE not in dossier.flags
+
+
+def test_the_business_register_retries_a_transient_failure_once_then_succeeds() -> None:
+    provider = make_provider()
+    page = stored_page(provider.abn, "https://acme.example/", OT_QUOTE)
+    providers = FakeProviders({provider.abn: provider}, {})
+    pages = FakePages(stored={provider.abn: (page,)})
+    client = ScriptedClient({OT_QUOTE: [claim("occupational_therapy", OT_QUOTE)]})
+    registry = FakeAbnRegistry(active_details(), fail_times=1)
+    result, _ = run(make_deps(providers, pages, client, abn_registry=registry), abn=provider.abn)
+    dossier = result.dossier
+    assert dossier is not None
+    assert registry.calls == 2  # one transient failure, one retry
+    assert any(
+        finding.source is FindingSource.ABR and finding.kind == "abn_status"
+        for finding in dossier.findings
+    )
+
+
+def test_without_the_guid_no_request_is_made_and_not_configured_is_written() -> None:
+    provider = make_provider()
+    page = stored_page(provider.abn, "https://acme.example/", OT_QUOTE)
+    providers = FakeProviders({provider.abn: provider}, {})
+    pages = FakePages(stored={provider.abn: (page,)})
+    client = ScriptedClient({OT_QUOTE: [claim("occupational_therapy", OT_QUOTE)]})
+    transport = _CountingAbnTransport()
+    registry = AbnLookupRegistry(guid="", transport=httpx.MockTransport(transport))
+    result, _ = run(make_deps(providers, pages, client, abn_registry=registry), abn=provider.abn)
+    dossier = result.dossier
+    assert dossier is not None
+    assert transport.requests == []  # the empty GUID short-circuits before any HTTP call
+    assert any(
+        finding.source is FindingSource.ABR and finding.kind == "abr_not_configured"
+        for finding in dossier.findings
+    )
+    assert any(
+        finding.kind == "status" and finding.value == "Approved" for finding in dossier.findings
+    )
 
 
 def test_the_committed_diagram_matches_the_graph() -> None:

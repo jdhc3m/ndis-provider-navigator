@@ -146,6 +146,18 @@ def research_ttl_days() -> int:
         return 30
 
 
+def abn_lookup_guid() -> str:
+    """The ABN Lookup web-service GUID (``ABN_LOOKUP_GUID``). Empty — the default — keeps
+    the business-register source out of every research run without an HTTP request. The
+    value is read here only and never logged, raised or written to a dossier."""
+    return os.environ.get("ABN_LOOKUP_GUID", "").strip()
+
+
+def abn_lookup_configured() -> bool:
+    """True when an ABN Lookup web-service GUID is configured."""
+    return bool(abn_lookup_guid())
+
+
 def snowflake_account() -> str:
     """The Snowflake account identifier, e.g. ``abcd1234.ap-southeast-2``."""
     return os.environ.get("SNOWFLAKE_ACCOUNT", "").strip()

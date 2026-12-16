@@ -73,8 +73,22 @@ def test_meta_reports_unconfigured_models_and_missing_data(clean_env: Path) -> N
         "tracing": {"configured": False, "url": None},
         "chat_memory": "in_memory",
         "database": "sqlite",
+        "abn_lookup_configured": False,
     }
     assert "2025-26" in PRICING_DOCUMENT_TITLE  # the document ticket 06 indexed, not a copy
+
+
+def test_meta_reports_the_abn_lookup_flag_never_the_guid(
+    clean_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The page learns only whether ABN Lookup is configured; the GUID itself never leaves
+    the environment (ticket 23)."""
+    monkeypatch.setenv("ABN_LOOKUP_GUID", "sentinel-guid-9f3a")
+    response = TestClient(create_app()).get("/meta")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["abn_lookup_configured"] is True
+    assert "sentinel-guid-9f3a" not in response.text
 
 
 def test_meta_reports_the_postgres_chat_memory_when_the_database_url_is_set(

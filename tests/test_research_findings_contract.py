@@ -34,6 +34,7 @@ FINDINGS = (
         quote="Registered nurses deliver community nursing care at home.",
         url="https://acme.example/services",
     ),
+    Finding(ABN, FindingSource.ABR, "abn_status", "Active", TODAY),
 )
 
 

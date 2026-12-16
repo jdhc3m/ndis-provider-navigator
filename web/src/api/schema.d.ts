@@ -733,6 +733,8 @@ export interface components {
          *     the data lives. Nothing here is hard-coded in the front end.
          */
         MetaOut: {
+            /** Abn Lookup Configured */
+            abn_lookup_configured: boolean;
             /** Catalogue Title */
             catalogue_title: string;
             /** Chat Memory */
