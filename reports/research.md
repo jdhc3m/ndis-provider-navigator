@@ -42,3 +42,27 @@ list price for a fully successful extraction run will be appended here after
 the daily quota resets; the eval gate already proves the recall floor
 (`research_service_recall: 0.8`, 15 passed / 4 skipped) by replaying the
 recorded extraction cache with no model call.
+
+## The business register (ABR) source, ticket 23
+
+The ABR JSON endpoint (`https://abr.business.gov.au/json/AbnDetails.aspx`)
+was probed live from this machine on 2026-12-16, without the owner's
+`ABN_LOOKUP_GUID` (it is not yet configured in `~/.config/ndis/.env`, so no
+real lookup could be made):
+
+- The response shape is exactly the one the adapter parses: a JSONP
+  `callback({...})` envelope whose fields are `Abn`, `AbnStatus`,
+  `AbnStatusEffectiveFrom`, `Acn`, `AddressDate`, `AddressPostcode`,
+  `AddressState`, `BusinessName`, `EntityName`, `EntityTypeCode`,
+  `EntityTypeName`, `Gst` and `Message`. Every field the adapter reads is
+  present with that exact name.
+- Without a GUID the service answers HTTP 200 with empty fields and
+  `Message: "The GUID entered is not recognised as a Registered Party"` —
+  so a real lookup could not be confirmed yet.
+- Round-trip latency to the endpoint over three requests: 0.13 s, 0.16 s,
+  0.18 s.
+
+Still pending the owner's `ABN_LOOKUP_GUID`: one real lookup per three
+providers of the research golden set, the observed latency of those calls
+recorded here, and the adapter's field values confirmed against real
+responses (the field *names* are confirmed above).

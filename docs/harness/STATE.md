@@ -1,8 +1,7 @@
 # Foreman resume state
 
-Updated: 2026-12-14 (Australia/Brisbane), after ticket 40 (Postgres cutover — the
-migration epic's code is complete; the owner-gated provisioning and the real Cloud SQL
-run remain). Tickets
+Updated: 2026-12-16 (Australia/Brisbane), after ticket 23 (ABN Lookup as a research
+tool — the owner-gated live check with `ABN_LOOKUP_GUID` remains; see "In progress"). Tickets
 00–18 and 25 are on `main` with green CI; the board carries the remaining
 LangGraph tickets 22–24 (issues #61–#63, research in the chat, ABN lookup
 tool, model-driven agent), 26–33 (#76–#83, the deployment
@@ -824,12 +823,40 @@ updated. Facts the Builder of ticket 09 needs:
   takes ~105 s (bounded the capture wall time; the known /providers latency follow-up
   covers it).
 
+- Ticket 23 — ABN Lookup as a research tool (issue #62, PR #104). Note:
+  `docs/learning/23-abn-lookup.md`. Third research source: `AbnRegistry` port in
+  `application` (one method), `adapters/abn_lookup.py` over httpx (JSONP
+  `AbnDetails.aspx`, total parser, `USER_AGENT` reused from the page fetcher, no new
+  dep), `abn_lookup` node joining `register_facts`/`list_pages` in the sources
+  super-step with its own `RetryPolicy` + attempt counter; findings (source `abr`:
+  status + effective date, entity name/type, GST, state+postcode, each dated) through
+  the shared `FindingsCache`/TTL; degraded kinds `abr_not_configured` (no GUID, no
+  request) and `abr_unavailable` (retries spent) as findings, never flags; two
+  cross-check flags in `domain` (inactive ABN; ABR entity name matching neither
+  business nor legal name after the ticket-03 `normalise_name`); `GET /meta`
+  `abn_lookup_configured` (GUID read in `config.py` only, redacted from httpx INFO
+  logs, pinned by tests); dossier card "Business register" section in three states +
+  Footer attribution; `schema.d.ts` regenerated; diagram + langgraph-map row +
+  README data-sources row with the web-services agreement terms. Measured:
+  sqlite 1152 passed / 40 skipped; web 65 Vitest; evals 17 passed / 3 skipped
+  (~17 min), floors unchanged; ABR endpoint probed live without the GUID (field names
+  confirmed; latency 0.13–0.18 s; recorded in `reports/research.md`). Review:
+  gates-are-the-review (deterministic conveyor). Owner-gated follow-up: the live
+  check with `ABN_LOOKUP_GUID` for 3 golden-set providers (GUID not yet in
+  `~/.config/ndis/.env`).
+
 ## In progress
 
-- None. The LangGraph chain's next tickets are 23 (ABN Lookup) and 24
-  (model-chosen tools) — both unstarted. Ticket 20 stays closed (superseded by
-  merged ticket 38). The Postgres migration epic is
-  complete on the code side: ticket 40 (#92, cutover) merged — server
+- None on the code side. The LangGraph chain's next ticket is 24 (model-chosen
+  tools, issue #63). Ticket 23 (#62, ABN Lookup) merged — one live-check AC
+  remains owner-gated: the free `ABN_LOOKUP_GUID` (registered per the issue's
+  owner action) is not yet in `~/.config/ndis/.env`, so the three
+  golden-provider live lookups, their latency rows in `reports/research.md`
+  and the field-value confirmation against real responses are pending; the
+  endpoint shape, parameters and field names were already confirmed live
+  without the GUID (see `reports/research.md`, ticket-23 section). Ticket 20
+  stays closed (superseded by merged ticket 38). The Postgres migration epic
+  is complete on the code side: ticket 40 (#92, cutover) merged — server
   deployments set `NDIS_SERVER=1`, require `NDIS_DATABASE_URL` (fail-fast
   at startup), and one URL drives the app tables, the pgvector rule index
   + query cache and the chat checkpoints, while SQLite stays the
