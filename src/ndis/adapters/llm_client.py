@@ -23,6 +23,8 @@ import httpx
 
 from ndis.application.extraction import BudgetExhausted, LlmError, LlmRequest, LlmResult
 from ndis.application.pricing import EmbeddingClient, EmbeddingError, EmbeddingsResult
+from ndis.application.tool_calling import AgentMessage, ToolCallResult
+from ndis.domain.agent import ToolCall, ToolSpec
 from ndis.domain.extraction import TokenBudget, estimated_tokens
 
 DEFAULT_INTERVAL_SECONDS = 6.0
@@ -195,6 +197,154 @@ class OpenAICompatibleClient(EmbeddingClient):
         if response.status_code >= 400:
             raise error(f"endpoint rejected the request: HTTP {response.status_code}")
         return response
+
+    def complete_with_tools(
+        self,
+        *,
+        system: str,
+        messages: Sequence["AgentMessage"],
+        tools: Sequence["ToolSpec"],
+        max_output_tokens: int = 512,
+    ) -> "ToolCallResult":
+        """One tool-calling turn: the endpoint's native ``tools`` parameter over the paced,
+        retried and budgeted transport, returning the model's tool calls or its finishing
+        text. The same pacing, retries, token budget and tracing as every completion."""
+        wire = _wire_messages(system, messages)
+        tool_payload = [
+            {
+                "type": "function",
+                "function": {
+                    "name": spec.name,
+                    "description": spec.description,
+                    "parameters": spec.parameters(),
+                },
+            }
+            for spec in tools
+        ]
+        prompt_chars = len(json.dumps(wire, ensure_ascii=False)) + len(
+            json.dumps(tool_payload, ensure_ascii=False)
+        )
+        if self._budget.would_exceed(estimated_tokens("x" * prompt_chars)):
+            raise BudgetExhausted(
+                f"budget {self._budget.spent}/{self._budget.limit} cannot fit the request"
+            )
+        body: dict[str, object] = {
+            "model": self._model,
+            "messages": wire,
+            "tools": tool_payload,
+            "tool_choice": "auto",
+            "max_tokens": max_output_tokens,
+        }
+        for attempt in range(1, self._max_attempts + 1):
+            if attempt == 1:
+                self._pace()
+            response = self._post(body, attempt)
+            if response is None:
+                continue
+            outcome = _parse_tool_success(response, prompt_chars)
+            if outcome is None:
+                continue
+            content, tool_calls, input_tokens, output_tokens = outcome
+            self._budget = self._budget.spend(input_tokens + output_tokens)
+            return ToolCallResult(content, tool_calls, input_tokens, output_tokens)
+        raise LlmError(f"endpoint failed after {self._max_attempts} attempts")
+
+
+def _wire_messages(system: str, messages: Sequence[AgentMessage]) -> list[dict[str, object]]:
+    """The endpoint's messages list from the port's transcript, including assistant tool
+    calls and tool results paired by id."""
+    wire: list[dict[str, object]] = [{"role": "system", "content": system}]
+    for message in messages:
+        entry: dict[str, object] = {"role": message.role, "content": message.content}
+        if message.role == "assistant" and message.tool_calls:
+            entry["content"] = message.content or None
+            entry["tool_calls"] = [
+                {
+                    "id": call.id,
+                    "type": "function",
+                    "function": {
+                        "name": call.name,
+                        "arguments": json.dumps(
+                            dict(call.arguments), ensure_ascii=False, sort_keys=True
+                        ),
+                    },
+                    **({"extra_content": dict(call.extra)} if call.extra else {}),
+                }
+                for call in message.tool_calls
+            ]
+        elif message.role == "tool":
+            entry["tool_call_id"] = message.tool_call_id
+            if message.name is not None:
+                entry["name"] = message.name
+        wire.append(entry)
+    return wire
+
+
+def _parse_tool_success(
+    response: httpx.Response, prompt_chars: int
+) -> tuple[str, tuple[ToolCall, ...], int, int] | None:
+    """``(content, tool_calls, input_tokens, output_tokens)`` from a 2xx tool-calling body,
+    or ``None`` when the body is not the shape we asked for (worth one more attempt)."""
+    try:
+        document = json.loads(response.text)
+    except (json.JSONDecodeError, ValueError):
+        return None
+    if not isinstance(document, dict):
+        return None
+    choices = document.get("choices")
+    if not isinstance(choices, list) or not choices:
+        return None
+    first = choices[0]
+    if not isinstance(first, dict):
+        return None
+    message = first.get("message")
+    if not isinstance(message, dict):
+        return None
+    content = message.get("content")
+    if content is None:
+        content = ""
+    if not isinstance(content, str):
+        return None
+    raw_calls = message.get("tool_calls")
+    calls: list[ToolCall] = []
+    if raw_calls is not None:
+        if not isinstance(raw_calls, list):
+            return None
+        for raw in raw_calls:
+            if not isinstance(raw, dict):
+                return None
+            call_id = raw.get("id")
+            function = raw.get("function")
+            if not isinstance(call_id, str) or not isinstance(function, dict):
+                return None
+            name = function.get("name")
+            raw_arguments = function.get("arguments")
+            if not isinstance(name, str) or not isinstance(raw_arguments, str):
+                return None
+            raw_extra = raw.get("extra_content")
+            extra = dict(raw_extra) if isinstance(raw_extra, dict) else {}
+            calls.append(ToolCall(call_id, name, _parse_arguments(raw_arguments), extra))
+    input_tokens = estimated_tokens("x" * prompt_chars)
+    output_tokens = estimated_tokens(content)
+    usage = document.get("usage")
+    if isinstance(usage, dict):
+        prompt = usage.get("prompt_tokens")
+        completion = usage.get("completion_tokens")
+        if isinstance(prompt, int) and isinstance(completion, int):
+            input_tokens, output_tokens = prompt, completion
+    return content, tuple(calls), input_tokens, output_tokens
+
+
+def _parse_arguments(raw: str) -> dict[str, object]:
+    """The tool arguments as a mapping; malformed JSON becomes a sentinel key so the
+    domain guard rejects the call instead of the endpoint failing the whole turn."""
+    try:
+        parsed = json.loads(raw)
+    except (json.JSONDecodeError, ValueError):
+        return {"__invalid_json__": raw[:200]}
+    if not isinstance(parsed, dict):
+        return {"__invalid_json__": raw[:200]}
+    return parsed
 
 
 def _parse_embeddings(response: httpx.Response, chars: int) -> tuple[list[list[float]], int] | None:

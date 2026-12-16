@@ -45,7 +45,13 @@ MAX_PAGES = 6
 MAX_ROUNDS = 2
 LIMIT_MAX_PAGES = "max_pages"
 LIMIT_MAX_ROUNDS = "max_rounds"
+LIMIT_MAX_AGENT_STEPS = "max_agent_steps"
 LIMIT_TOKEN_BUDGET = "token_budget"
+
+# The two research designs: the fixed graph code drives every step, the agent lets the
+# model choose the next tool.
+RESEARCH_MODE_FIXED = "fixed"
+RESEARCH_MODE_AGENT = "agent"
 
 # Path fragments that make a same-site link worth a second look, before deeper pages.
 LINK_PATH_HINTS = ("services", "ndis", "supports", "about")
@@ -175,6 +181,19 @@ class ServicePriceGroup:
 
 
 @dataclass(frozen=True)
+class ToolCallRecord:
+    """One tool call an agent run made, for the dossier's "how this was built" list: the
+    tool, a compact argument summary, whether the guard accepted it (and why not when it
+    did not), and how long execution took. It carries no model text and no page text."""
+
+    tool: str
+    arguments: str
+    accepted: bool
+    reason: str | None
+    milliseconds: int
+
+
+@dataclass(frozen=True)
 class Dossier:
     """The composed research dossier: the register facts, the findings, the neutral flags,
     the website-described services, their catalogue price context and the caveat."""
@@ -190,6 +209,8 @@ class Dossier:
     caveat: str | None
     limits_hit: str | None
     observed_at: date
+    mode: str = RESEARCH_MODE_FIXED
+    tool_calls: tuple[ToolCallRecord, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -537,6 +558,8 @@ def compose_dossier(
     prices: Sequence[ServicePriceGroup],
     limits_hit: str | None,
     observed_at: date,
+    mode: str = RESEARCH_MODE_FIXED,
+    tool_calls: Sequence[ToolCallRecord] = (),
 ) -> Dossier:
     """Assemble the dossier from the recorded findings and flags. The services caveat is
     carried exactly when website services are present."""
@@ -553,6 +576,8 @@ def compose_dossier(
         caveat=CAVEAT_SERVICES if services else None,
         limits_hit=limits_hit,
         observed_at=observed_at,
+        mode=mode,
+        tool_calls=tuple(tool_calls),
     )
 
 

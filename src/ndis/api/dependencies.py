@@ -19,7 +19,7 @@ from ndis.adapters.cached_embedding import CachedEmbeddingClient
 from ndis.adapters.database import create_database_engine
 from ndis.adapters.embedding_cache import EmbeddingCache
 from ndis.adapters.graphs.chat_graph import build_chat_graph
-from ndis.adapters.graphs.research_graph import build_research_graph
+from ndis.adapters.graphs.research_graph import build_research_graph_for
 from ndis.adapters.llm_client import OpenAICompatibleClient
 from ndis.adapters.pg_chat_checkpointer import pg_chat_checkpointer
 from ndis.adapters.pgvector_embedding_cache import PgvectorEmbeddingCache
@@ -34,7 +34,7 @@ from ndis.adapters.sqlite_repository import (
     SqlAlchemySupportItemRepository,
     create_sqlite_engine,
 )
-from ndis.adapters.tracing import traced
+from ndis.adapters.tracing import traced, traced_tool
 from ndis.adapters.web_pages import HttpxPageFetcher, TrafilaturaExtractor
 from ndis.api.schemas import AskOut, DossierOut
 from ndis.application.ask import (
@@ -65,6 +65,8 @@ from ndis.config import (
     llm_api_key,
     llm_base_url,
     llm_model,
+    max_agent_steps,
+    research_mode,
     research_ttl_days,
     rule_chunk_strategy,
     rule_index_database_url,
@@ -518,14 +520,18 @@ def research_deps(
         cache=research_findings_cache(),
         abn_registry=research_abn_registry(),
         ttl_days=research_ttl_days(),
+        mode=research_mode(),
+        max_agent_steps=max_agent_steps(),
+        tool_client=traced_tool(research_llm_client(), "research_agent"),
         token_prices=token_price(llm_model()),
     )
 
 
 def research_graph(deps: Annotated[ResearchDeps, Depends(research_deps)]) -> CompiledStateGraph:
-    """The research graph over this request's dependencies, rebuilt per request so the
-    per-run fetch-attempt counter and token budget never leak between runs."""
-    return build_research_graph(deps)
+    """The research graph for the configured mode over this request's dependencies,
+    rebuilt per request so the per-run fetch-attempt counter and token budget never leak
+    between runs."""
+    return build_research_graph_for(deps)
 
 
 def chat_answer_json(answer: CombinedAnswer) -> dict[str, Any]:
