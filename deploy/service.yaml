@@ -1,0 +1,91 @@
+# Cloud Run service definition (ticket 41): the served app on Google, replacing Fly.
+#
+# Placeholders (documented in docs/deploy.md, filled by the deploy script or by hand):
+#   {PROJECT_ID}   the Google project (google-cloud-setup.md Step 1)
+#   {REGION}       australia-southeast1 (Sydney — same city as Cloud SQL)
+#   {SA}           the runtime service account the service runs as
+#   {ARTIFACTS_BUCKET}  the GCS bucket holding register.csv, pages/, extraction/
+#   {CONNECTION}   Cloud SQL connection name PROJECT:REGION:INSTANCE
+#
+# Secrets (NDIS_DATABASE_URL and the LLM/EMBED credentials) come from Secret Manager
+# via secretKeyRef — never written here, matching the fly-secrets rule this replaces.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: ndis-navigator
+  labels:
+    cloud.googleapis.com/location: {REGION}
+spec:
+  template:
+    metadata:
+      annotations:
+        autoscaling.knative.dev/minScale: "0"
+        autoscaling.knative.dev/maxScale: "3"
+        run.googleapis.com/cpu-throttling: "false"  # streaming chat needs a CPU while no request is arriving
+        # Private Cloud SQL channel: needs the SQL Admin API enabled and the
+        # runtime SA holding roles/cloudsql.client.
+        run.googleapis.com/cloudsql-instances: {CONNECTION}
+    spec:
+      serviceAccountName: {SA}
+      containerConcurrency: 20
+      containers:
+        - image: {IMAGE}
+          resources:
+            limits:
+              # 1Gi, not Fly's 512MB: the GCS FUSE mount runs in the sandbox and
+              # counts against the container memory (read-ahead buffering).
+              cpu: 1000m
+              memory: 1Gi
+          env:
+            - name: NDIS_SERVER
+              value: "1"
+            - name: REGISTER_CSV_PATH
+              value: /data/public/register.csv
+            - name: EXTRACTION_DIR
+              value: /data/private/extraction
+            - name: PAGES_DIR
+              value: /data/private/pages
+            # Postgres over the private channel: the Cloud SQL unix socket, no
+            # public IP on the instance, no sslmode=verify-full client setup.
+            - name: NDIS_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ndis-database-url
+                  key: latest
+            - name: LLM_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: llm-base-url
+                  key: latest
+            - name: LLM_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: llm-model
+                  key: latest
+            - name: EMBED_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: embed-model
+                  key: latest
+            - name: LLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llm-api-key
+                  key: latest
+          startupProbe:
+            httpGet:
+              path: /meta
+              port: 8000
+            failureThreshold: 30
+            periodSeconds: 2
+          volumeMounts:
+            - name: artifacts
+              mountPath: /data
+              readOnly: true
+      volumes:
+        - name: artifacts
+          csi:
+            driver: gcsfuse.csi.storage.gke.io
+            volumeAttributes:
+              bucketName: {ARTIFACTS_BUCKET}
+              readOnly: "true"
