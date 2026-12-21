@@ -99,6 +99,22 @@ describe('ChatPage streaming', () => {
     vi.restoreAllMocks()
   })
 
+  it('opens with the animated assistant icon and the greeting, then drops it after the first answer', async () => {
+    const user = userEvent.setup()
+    const driver = drivenClient()
+    const { container } = render(<ChatPage client={driver.client} meta={META} />)
+    expect(screen.getByText('Hi, can I help you?')).toBeInTheDocument()
+    expect(container.querySelector('.assistant-avatar-float')).not.toBeNull()
+    expect(container.querySelector('.assistant-avatar-ring')).not.toBeNull()
+
+    const composer = screen.getByLabelText<HTMLTextAreaElement>(/your message/i)
+    await user.type(composer, QUESTION)
+    await user.keyboard('{Enter}')
+    driver.answer(REPLY_1)
+    expect(await screen.findByText('Example Therapy Pty Ltd')).toBeInTheDocument()
+    expect(screen.queryByText('Hi, can I help you?')).toBeNull()
+  })
+
   it('lists finished steps one by one, then collapses them into the answer', async () => {
     const user = userEvent.setup()
     const driver = drivenClient()
