@@ -9,6 +9,8 @@ import pytest
 from ndis.adapters import langfuse_bridge, tracing
 from ndis.application.extraction import LlmRequest, LlmResult, TokenBudget
 from ndis.application.pricing import EmbeddingsResult
+from ndis.application.tool_calling import AgentMessage, ToolCallResult
+from ndis.domain.agent import TOOL_SPECS, ToolCall
 
 REQUEST = LlmRequest(system="system prompt", user="user prompt")
 
@@ -19,6 +21,7 @@ class FakeClient:
     def __init__(self) -> None:
         self.completed: list[LlmRequest] = []
         self.embedded: list[list[str]] = []
+        self.tool_calls: list[dict[str, object]] = []
         self.closed = False
 
     def complete(self, request: LlmRequest) -> LlmResult:
@@ -28,6 +31,10 @@ class FakeClient:
     def embed(self, texts: list[str]) -> EmbeddingsResult:
         self.embedded.append(texts)
         return EmbeddingsResult(vectors=([0.0, 0.0],), input_tokens=5)
+
+    def complete_with_tools(self, **kwargs: object) -> ToolCallResult:
+        self.tool_calls.append(kwargs)
+        return ToolCallResult("", (ToolCall("call-1", "get_register_facts", {}),), 30, 4)
 
     @property
     def model(self) -> str:
@@ -61,6 +68,34 @@ def test_without_keys_the_client_passes_through_unchanged(no_keys: None) -> None
     inner = FakeClient()
     assert tracing.langfuse_enabled() is False
     assert tracing.traced(inner, "intent_parse") is inner
+
+
+def test_tool_calling_passes_through_untouched_without_keys(no_keys: None) -> None:
+    inner = FakeClient()
+    assert tracing.traced_tool(inner, "research_agent") is inner
+
+
+def test_tool_calling_delegates_and_enriches(
+    monkeypatch: pytest.MonkeyPatch, no_keys: None
+) -> None:
+    keys(monkeypatch)
+    inner = FakeClient()
+    enriched: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        langfuse_bridge, "enrich_generation", lambda **fields: enriched.append(fields)
+    )
+    wrapped = tracing.TracedToolClient(inner, "research_agent")
+    result = wrapped.complete_with_tools(
+        system="system",
+        messages=(AgentMessage(role="user", content="go"),),
+        tools=TOOL_SPECS,
+    )
+    assert result.tool_calls[0].name == "get_register_facts"
+    assert enriched[0]["name"] == "research_agent"
+    assert enriched[0]["usage"] == {"input": 30, "output": 4}
+    assert enriched[0]["output"] == {"tool_calls": ["get_register_facts"], "chars": 0}
+    wrapped.close()
+    assert inner.closed
 
 
 def test_enabled_requires_both_keys(monkeypatch: pytest.MonkeyPatch, no_keys: None) -> None:

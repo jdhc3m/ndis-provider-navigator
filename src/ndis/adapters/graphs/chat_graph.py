@@ -50,7 +50,7 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import interrupt
 
 from ndis.adapters.graphs.ask_graph import build_ask_graph
-from ndis.adapters.graphs.research_graph import build_research_graph
+from ndis.adapters.graphs.research_graph import build_research_graph_for
 from ndis.application.ask import (
     compose_stage,
     parse_intent_stage,
@@ -83,7 +83,7 @@ def build_chat_graph(
     ask_graph = build_ask_graph(deps.ask_deps, checkpointer=False)
     assert deps.research_deps is not None, "the research branch needs research dependencies"
     assert deps.dossier_to_json is not None, "the research branch needs the dossier shape"
-    research_graph = build_research_graph(deps.research_deps, checkpointer=False)
+    research_graph = build_research_graph_for(deps.research_deps, checkpointer=False)
 
     def route_after_start(state: ChatState) -> str:
         """First turn when the thread holds no completed turn yet, follow-up otherwise."""

@@ -74,6 +74,7 @@ def test_meta_reports_unconfigured_models_and_missing_data(clean_env: Path) -> N
         "chat_memory": "in_memory",
         "database": "sqlite",
         "abn_lookup_configured": False,
+        "research_mode": "fixed",
     }
     assert "2025-26" in PRICING_DOCUMENT_TITLE  # the document ticket 06 indexed, not a copy
 
@@ -89,6 +90,16 @@ def test_meta_reports_the_abn_lookup_flag_never_the_guid(
     body = response.json()
     assert body["abn_lookup_configured"] is True
     assert "sentinel-guid-9f3a" not in response.text
+
+
+def test_meta_reports_the_configured_research_mode(
+    clean_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``RESEARCH_MODE`` is the served design; the page reads it from /meta, never code."""
+    monkeypatch.setenv("RESEARCH_MODE", "agent")
+    assert TestClient(create_app()).get("/meta").json()["research_mode"] == "agent"
+    monkeypatch.setenv("RESEARCH_MODE", "nonsense")
+    assert TestClient(create_app()).get("/meta").json()["research_mode"] == "fixed"
 
 
 def test_meta_reports_the_postgres_chat_memory_when_the_database_url_is_set(

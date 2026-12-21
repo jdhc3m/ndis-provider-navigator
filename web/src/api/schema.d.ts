@@ -614,7 +614,8 @@ export interface components {
         /**
          * DossierOut
          * @description The composed research dossier: the register facts, the findings, the neutral flags,
-         *     the website-described services and their catalogue price context.
+         *     the website-described services and their catalogue price context. ``mode`` names the
+         *     research design that produced it and ``tool_calls`` lists an agent run's calls.
          */
         DossierOut: {
             /** Abn */
@@ -629,6 +630,11 @@ export interface components {
             flags: string[];
             /** Limits Hit */
             limits_hit: string | null;
+            /**
+             * Mode
+             * @default fixed
+             */
+            mode: string;
             /**
              * Observed At
              * Format: date
@@ -645,6 +651,11 @@ export interface components {
             registration_status: string;
             /** Services */
             services: string[];
+            /**
+             * Tool Calls
+             * @default []
+             */
+            tool_calls: components["schemas"]["ToolCallOut"][];
         };
         /**
          * ErrorEvent
@@ -753,6 +764,8 @@ export interface components {
             pricing_document: string;
             /** Register Snapshot Date */
             register_snapshot_date: string | null;
+            /** Research Mode */
+            research_mode: string;
             /** Rule Chunk Strategy */
             rule_chunk_strategy: string;
             tracing: components["schemas"]["TracingOut"];
@@ -1112,6 +1125,23 @@ export interface components {
             quotable: boolean;
             /** Unit */
             unit: string;
+        };
+        /**
+         * ToolCallOut
+         * @description One tool call an agent run attempted: the tool, a compact argument summary, whether
+         *     the guard accepted it (and the machine reason when it did not), and milliseconds.
+         */
+        ToolCallOut: {
+            /** Accepted */
+            accepted: boolean;
+            /** Arguments */
+            arguments: string;
+            /** Milliseconds */
+            milliseconds: number;
+            /** Reason */
+            reason: string | null;
+            /** Tool */
+            tool: string;
         };
         /**
          * TracingOut

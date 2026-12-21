@@ -209,3 +209,27 @@ def snowflake_configured() -> bool:
             snowflake_warehouse(),
         )
     )
+
+
+# The research design the API serves: ``fixed`` (code decides every step, the default) or
+# ``agent`` (the model picks the next tool). An unknown value falls back to ``fixed`` so a
+# typo never silently switches a deployment to the agent.
+RESEARCH_MODES = ("fixed", "agent")
+DEFAULT_RESEARCH_MODE = "fixed"
+
+
+def research_mode() -> str:
+    """The served research design (``RESEARCH_MODE``, default ``fixed``)."""
+    value = os.environ.get("RESEARCH_MODE", "").strip().lower()
+    return value if value in RESEARCH_MODES else DEFAULT_RESEARCH_MODE
+
+
+def max_agent_steps() -> int:
+    """The agent's model-turn ceiling (``MAX_AGENT_STEPS``, default 8)."""
+    raw = os.environ.get("MAX_AGENT_STEPS", "").strip()
+    if not raw:
+        return 8
+    try:
+        return max(1, int(raw))
+    except ValueError:
+        return 8

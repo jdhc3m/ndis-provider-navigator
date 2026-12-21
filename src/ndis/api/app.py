@@ -94,6 +94,7 @@ from ndis.config import (
     embed_model,
     llm_configured,
     llm_model,
+    research_mode,
     rule_chunk_strategy,
     server_mode,
 )
@@ -541,6 +542,7 @@ def meta() -> MetaOut:
         chat_memory="postgres" if database_url() else "in_memory",
         database="postgres" if database_url() else "sqlite",
         abn_lookup_configured=abn_lookup_configured(),
+        research_mode=research_mode(),
     )
 
 
