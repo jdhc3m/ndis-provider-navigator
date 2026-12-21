@@ -12,6 +12,8 @@ from collections.abc import Sequence
 
 from ndis.application.extraction import LlmRequest, LlmResult, TokenBudget
 from ndis.application.pricing import EmbeddingClient, EmbeddingsResult
+from ndis.application.tool_calling import AgentMessage, ToolCallingLlm, ToolCallResult
+from ndis.domain.agent import ToolSpec
 
 PUBLIC_KEY_ENV = "LANGFUSE_PUBLIC_KEY"
 SECRET_KEY_ENV = "LANGFUSE_SECRET_KEY"
@@ -50,6 +52,14 @@ def traced(client: EmbeddingClient, site: str) -> EmbeddingClient:
     return TracedLlmClient(client, site)
 
 
+def traced_tool(client: ToolCallingLlm, site: str) -> ToolCallingLlm:
+    """The same tool-calling client when tracing is off; a tracing delegation when it is
+    on. The agent's model turn is its own observation, named ``research_agent``."""
+    if not langfuse_enabled():
+        return client
+    return TracedToolClient(client, site)
+
+
 class TracedLlmClient:
     """Delegating ``LlmClient``/``EmbeddingClient`` whose every call is a Langfuse
     observation with token/latency metadata."""
@@ -69,6 +79,44 @@ class TracedLlmClient:
         from ndis.adapters.langfuse_bridge import traced_embed
 
         return traced_embed(self._inner, texts, self._embed_model, self._site)
+
+    @property
+    def budget(self) -> TokenBudget:
+        return self._inner.budget
+
+    def close(self) -> None:
+        close = getattr(self._inner, "close", None)
+        if close is not None:
+            close()
+
+
+class TracedToolClient:
+    """Delegating ``ToolCallingLlm`` whose every tool-calling turn is a Langfuse
+    observation with token/latency metadata."""
+
+    def __init__(self, inner: ToolCallingLlm, site: str) -> None:
+        self._inner = inner
+        self._site = site
+
+    def complete_with_tools(
+        self,
+        *,
+        system: str,
+        messages: Sequence[AgentMessage],
+        tools: Sequence[ToolSpec],
+        max_output_tokens: int = 512,
+    ) -> ToolCallResult:
+        from ndis.adapters.langfuse_bridge import traced_tool_call
+
+        return traced_tool_call(
+            self._inner,
+            system,
+            messages,
+            tools,
+            max_output_tokens,
+            getattr(self._inner, "model", ""),
+            self._site,
+        )
 
     @property
     def budget(self) -> TokenBudget:

@@ -66,6 +66,7 @@ from ndis.application.research import (
 )
 from ndis.domain.research import (
     LIMIT_TOKEN_BUDGET,
+    RESEARCH_MODE_AGENT,
     ResearchStatus,
     provider_choice_of,
     website_services,
@@ -401,3 +402,16 @@ def _retry_transient(exc: Exception, fetch_attempts: dict[str, int]) -> bool:
         return False
     fetch_attempts["n"] += 1
     return fetch_attempts["n"] >= FETCH_MAX_ATTEMPTS
+
+
+def build_research_graph_for(
+    deps: ResearchDeps, checkpointer: BaseCheckpointSaver | bool | None = None
+) -> CompiledStateGraph:
+    """The research graph for the configured mode: the fixed graph by default, the
+    model-driven agent graph when ``RESEARCH_MODE=agent``. Both read the same port and
+    produce a dossier with the same pure composer."""
+    from ndis.adapters.graphs.research_agent_graph import build_research_agent_graph
+
+    if deps.mode == RESEARCH_MODE_AGENT:
+        return build_research_agent_graph(deps, checkpointer)
+    return build_research_graph(deps, checkpointer)

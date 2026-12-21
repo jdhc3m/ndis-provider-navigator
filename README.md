@@ -339,6 +339,19 @@ Judge-faithfulness agreement (agent labels vs the model judge on served answers)
 7/10 = 0.70, with 10 of 20 template rows still awaiting owner labels — full judge
 validation is not done (below).
 
+**Research: fixed workflow vs model-driven agent** — the same ten golden providers, tools
+and `compose_dossier` run in both designs: the fixed ticket 21 graph and the opt-in
+`RESEARCH_MODE=agent` tool-calling loop (source:
+[reports/research_agent.md](reports/research_agent.md), 2026-12-16 run):
+
+| mode | service recall | register facts correct | model calls | tool calls | tokens (in/out) | cost at list price | median s | runs hit a limit |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| fixed | 95.7% | 10/10 | 43 | 0 | 85824/8150 | $0.0461 | 23.8 | 0 |
+| agent | 94.7% | 10/10 | 89 | 84 | 135543/6078 | $0.0559 | 44.1 | 5 |
+
+The agent found fewer labelled services at 1.2× the cost and twice the model calls, with
+five runs stopped at the step ceiling — the fixed workflow stays the default.
+
 ## Not built yet
 
 Honest list; nothing here should be assumed from the demo:

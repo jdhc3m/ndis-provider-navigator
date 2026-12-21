@@ -23,6 +23,7 @@ from ndis.domain.research import (
     Finding,
     ResearchCandidate,
     ServicePriceGroup,
+    ToolCallRecord,
 )
 from ndis.domain.taxonomy import entry_of
 
@@ -535,6 +536,7 @@ class MetaOut(BaseModel):
     chat_memory: str
     database: str
     abn_lookup_configured: bool
+    research_mode: str
 
 
 class ChatIn(BaseModel):
@@ -631,9 +633,31 @@ class ServicePriceGroupOut(BaseModel):
         )
 
 
+class ToolCallOut(BaseModel):
+    """One tool call an agent run attempted: the tool, a compact argument summary, whether
+    the guard accepted it (and the machine reason when it did not), and milliseconds."""
+
+    tool: str
+    arguments: str
+    accepted: bool
+    reason: str | None
+    milliseconds: int
+
+    @classmethod
+    def from_record(cls, record: ToolCallRecord) -> "ToolCallOut":
+        return cls(
+            tool=record.tool,
+            arguments=record.arguments,
+            accepted=record.accepted,
+            reason=record.reason,
+            milliseconds=record.milliseconds,
+        )
+
+
 class DossierOut(BaseModel):
     """The composed research dossier: the register facts, the findings, the neutral flags,
-    the website-described services and their catalogue price context."""
+    the website-described services and their catalogue price context. ``mode`` names the
+    research design that produced it and ``tool_calls`` lists an agent run's calls."""
 
     abn: str
     business_name: str
@@ -646,6 +670,8 @@ class DossierOut(BaseModel):
     caveat: str | None
     limits_hit: str | None
     observed_at: date
+    mode: str = "fixed"
+    tool_calls: list[ToolCallOut] = []
 
     @classmethod
     def from_dossier(cls, dossier: Dossier) -> "DossierOut":
@@ -661,6 +687,8 @@ class DossierOut(BaseModel):
             caveat=dossier.caveat,
             limits_hit=dossier.limits_hit,
             observed_at=dossier.observed_at,
+            mode=dossier.mode,
+            tool_calls=[ToolCallOut.from_record(record) for record in dossier.tool_calls],
         )
 
 
