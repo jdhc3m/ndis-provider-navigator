@@ -8,6 +8,7 @@ import {
   DOSSIER,
   DOSSIER_ABR_NOT_CONFIGURED,
   DOSSIER_ABR_UNAVAILABLE,
+  DOSSIER_AGENT,
   META,
   PENDING_PROVIDER,
   REPLY_DOSSIER,
@@ -155,6 +156,22 @@ describe('the dossier card (ticket 22)', () => {
       within(abr).getByText(/Everything else in this dossier is unaffected/),
     ).toBeInTheDocument()
     expect(within(card).getByText('Approved')).toBeInTheDocument()
+  })
+
+  it('names the agent mode and lists each tool call, accepted or rejected', async () => {
+    const user = userEvent.setup()
+    const driver = drivenClient()
+    await sendLookup(user, driver.client)
+    driver.answer({ ...REPLY_DOSSIER, dossier: DOSSIER_AGENT })
+    const card = await screen.findByRole('article', { name: /Example Therapy Pty Ltd/ })
+    const built = within(card).getByRole('region', { name: 'How this dossier was built' })
+    expect(within(built).getByText(/model-driven agent/)).toBeInTheDocument()
+    const calls = within(built).getByRole('list', { name: 'Agent tool calls' })
+    expect(within(calls).getAllByRole('listitem')).toHaveLength(5)
+    expect(within(calls).getByText('get_register_facts')).toBeInTheDocument()
+    expect(within(calls).getByText(/url=https:\/\/evil\.example\//)).toBeInTheDocument()
+    expect(within(calls).getByText('rejected: url_not_allowed')).toBeInTheDocument()
+    expect(within(calls).getAllByText('accepted')).toHaveLength(4)
   })
 
   it('shows the cached note when the resolve step served the cache', async () => {

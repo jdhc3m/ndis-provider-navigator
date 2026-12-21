@@ -232,3 +232,98 @@ def test_embed_without_a_model_is_a_configuration_error() -> None:
     with pytest.raises(EmbeddingError, match="no embed model"):
         client.embed(["text"])
     assert transcript.calls == 0
+
+
+TOOL_BODY = {
+    "choices": [
+        {
+            "message": {
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {
+                            "name": "get_register_facts",
+                            "arguments": "{}",
+                        },
+                    },
+                    {
+                        "id": "call-2",
+                        "type": "function",
+                        "function": {
+                            "name": "read_page_services",
+                            "arguments": '{"url": "https://acme.example/"}',
+                        },
+                    },
+                ],
+            }
+        }
+    ],
+    "usage": {"prompt_tokens": 300, "completion_tokens": 20},
+}
+
+
+def test_tool_call_parses_calls_and_debits_budget() -> None:
+    from ndis.application.tool_calling import AgentMessage
+    from ndis.domain.agent import TOOL_GET_REGISTER_FACTS, TOOL_SPECS
+
+    transcript = ScriptedTransport([(200, {}, json.dumps(TOOL_BODY))])
+    client = make(transcript, TokenBudget(1000))
+    result = client.complete_with_tools(
+        system="system",
+        messages=(AgentMessage(role="user", content="go"),),
+        tools=TOOL_SPECS,
+    )
+    assert [call.name for call in result.tool_calls] == [
+        TOOL_GET_REGISTER_FACTS,
+        "read_page_services",
+    ]
+    assert dict(result.tool_calls[1].arguments) == {"url": "https://acme.example/"}
+    assert (result.input_tokens, result.output_tokens) == (300, 20)
+    assert client.budget.spent == 320
+    sent = transcript.requests[0]
+    assert sent["url"] == "https://llm.example/v1/chat/completions"
+
+
+def test_tool_call_without_tools_is_a_finished_turn() -> None:
+    from ndis.application.tool_calling import AgentMessage
+
+    body = {"choices": [{"message": {"content": "done"}}]}
+    transcript = ScriptedTransport([(200, {}, json.dumps(body))])
+    result = make(transcript).complete_with_tools(
+        system="system",
+        messages=(AgentMessage(role="user", content="go"),),
+        tools=(),
+    )
+    assert result.content == "done"
+    assert result.tool_calls == ()
+
+
+def test_malformed_tool_arguments_become_a_sentinel_the_guard_rejects() -> None:
+    from ndis.application.tool_calling import AgentMessage
+    from ndis.domain.agent import TOOL_SPECS
+
+    body = {
+        "choices": [
+            {
+                "message": {
+                    "content": "",
+                    "tool_calls": [
+                        {
+                            "id": "call-1",
+                            "type": "function",
+                            "function": {"name": "get_register_facts", "arguments": "{"},
+                        }
+                    ],
+                }
+            }
+        ]
+    }
+    transcript = ScriptedTransport([(200, {}, json.dumps(body))])
+    result = make(transcript).complete_with_tools(
+        system="system",
+        messages=(AgentMessage(role="user", content="go"),),
+        tools=TOOL_SPECS,
+    )
+    assert "__invalid_json__" in result.tool_calls[0].arguments

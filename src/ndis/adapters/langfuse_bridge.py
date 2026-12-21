@@ -18,6 +18,8 @@ from langfuse import get_client, observe
 
 from ndis.application.extraction import LlmRequest, LlmResult
 from ndis.application.pricing import EmbeddingsResult
+from ndis.application.tool_calling import AgentMessage, ToolCallResult
+from ndis.domain.agent import ToolSpec
 
 INPUT_HEAD_CHARS = 500
 OUTPUT_HEAD_CHARS = 200
@@ -32,6 +34,46 @@ def traced_complete(inner: Any, request: LlmRequest, model: str, site: str) -> L
         model=model,
         input={"system": _head(request.system), "user": _head(request.user)},
         output=_head(result.text),
+        usage={"input": result.input_tokens, "output": result.output_tokens},
+        metadata={
+            "site": site,
+            "endpoint": "chat/completions",
+            "endpoint_seconds": _endpoint_seconds(inner),
+        },
+    )
+    return result
+
+
+@observe(as_type="generation", capture_input=False, capture_output=False)
+def traced_tool_call(
+    inner: Any,
+    system: str,
+    messages: Sequence[AgentMessage],
+    tools: Sequence[ToolSpec],
+    max_output_tokens: int,
+    model: str,
+    site: str,
+) -> ToolCallResult:
+    """One agent tool-calling turn through the wrapped client, traced with its usage and
+    timing. The prompt is summarised (message count and character counts), never dumped."""
+    result = inner.complete_with_tools(
+        system=system,
+        messages=messages,
+        tools=tools,
+        max_output_tokens=max_output_tokens,
+    )
+    enrich_generation(
+        name=site,
+        model=model,
+        input={
+            "messages": len(messages),
+            "chars": len(system) + sum(len(message.content) for message in messages),
+            "tools": [tool.name for tool in tools],
+        },
+        output={
+            "tool_calls": [call.name for call in result.tool_calls],
+            "chars": len(result.content),
+        },
         usage={"input": result.input_tokens, "output": result.output_tokens},
         metadata={
             "site": site,

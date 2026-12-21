@@ -57,6 +57,8 @@ export const DOSSIER: DossierOut = {
   caveat: "the register does not record profession; services come from the provider's website",
   limits_hit: null,
   observed_at: '2026-12-14',
+  mode: 'fixed',
+  tool_calls: [],
 }
 
 function finding(source: string, kind: string, value: string): FindingOut {
@@ -72,6 +74,38 @@ function websiteFinding(value: string, quote: string, url: string): FindingOut {
     url,
     observed_at: '2026-12-14',
   }
+}
+
+/** An agent-mode dossier: the same facts, with the tool calls the model chose listed in
+ * "How this was built" (ticket 24). */
+export const DOSSIER_AGENT: DossierOut = {
+  ...DOSSIER,
+  mode: 'agent',
+  tool_calls: [
+    { tool: 'get_register_facts', arguments: '', accepted: true, reason: null, milliseconds: 4 },
+    { tool: 'list_site_pages', arguments: '', accepted: true, reason: null, milliseconds: 2 },
+    {
+      tool: 'read_page_services',
+      arguments: 'url=https://example.org/example-therapy',
+      accepted: true,
+      reason: null,
+      milliseconds: 812,
+    },
+    {
+      tool: 'read_page_services',
+      arguments: 'url=https://evil.example/',
+      accepted: false,
+      reason: 'url_not_allowed',
+      milliseconds: 0,
+    },
+    {
+      tool: 'get_price_limits',
+      arguments: 'service=occupational_therapy',
+      accepted: true,
+      reason: null,
+      milliseconds: 6,
+    },
+  ],
 }
 
 /** The price group the card shows when the research hit its page limit: fewer matched

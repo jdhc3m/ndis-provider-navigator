@@ -1,6 +1,6 @@
 import { Fragment } from 'react'
 
-import type { DossierOut, FindingOut } from '../api/client'
+import type { DossierOut, FindingOut, ToolCallOut } from '../api/client'
 import { formatAbn, formatDate, formatMoney } from '../format'
 import { Chip } from './Chip'
 import { Disclosure } from './Disclosure'
@@ -174,6 +174,14 @@ export function DossierCard({ dossier, cached, busy, onRefresh }: DossierCardPro
           , observed {formatDate(dossier.observed_at)}.
           {cached && ' From cache, as of that date — the refresh button re-runs the research.'}
         </p>
+        <p className="text-muted-foreground">
+          Built by the{' '}
+          {dossier.mode === 'agent'
+            ? 'model-driven agent: the model chose each tool call below'
+            : 'fixed workflow: code chose every step'}
+          .
+        </p>
+        {dossier.tool_calls.length > 0 && <ToolCalls calls={dossier.tool_calls} />}
         {dossier.limits_hit !== null && (
           <p className="text-warning">
             The research stopped at its limit (
@@ -183,6 +191,26 @@ export function DossierCard({ dossier, cached, busy, onRefresh }: DossierCardPro
         )}
       </section>
     </article>
+  )
+}
+
+function ToolCalls({ calls }: { calls: ToolCallOut[] }) {
+  return (
+    <ol aria-label="Agent tool calls" className="flex flex-col gap-1">
+      {calls.map((call, index) => (
+        <li
+          key={`${call.tool}-${index}`}
+          className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs text-muted-foreground"
+        >
+          <span className="font-mono font-bold text-foreground">{call.tool}</span>
+          {call.arguments !== '' && <span className="break-all">{call.arguments}</span>}
+          <Chip tone={call.accepted ? 'success' : 'warning'}>
+            {call.accepted ? 'accepted' : `rejected: ${call.reason ?? 'unknown'}`}
+          </Chip>
+          <span>{call.milliseconds} ms</span>
+        </li>
+      ))}
+    </ol>
   )
 }
 

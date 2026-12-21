@@ -1,0 +1,879 @@
+# Recorded tool-calling turns for the model-driven research agent (ticket 24).
+# One entry per provider ABN, in the order the model produced them. The eval
+# (evals/test_agent_replay.py) replays these so CI calls no model. The body is
+# JSON, which is valid YAML; the comments above are skipped by the reader.
+{
+  "16130055408": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_11216228723223583575",
+          "name": "get_register_facts"
+        },
+        {
+          "arguments": {},
+          "id": "call_11216228723223584552",
+          "name": "get_abn_details"
+        },
+        {
+          "arguments": {},
+          "id": "call_11216228723223581433",
+          "name": "list_site_pages"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://aspireearlyintervention.com/"
+          },
+          "id": "call_10473908321009961354",
+          "name": "read_page_services"
+        },
+        {
+          "arguments": {
+            "url": "https://aspireearlyintervention.com/allied-health-services"
+          },
+          "id": "call_10473908321009960651",
+          "name": "read_page_services"
+        },
+        {
+          "arguments": {
+            "url": "https://aspireearlyintervention.com/autism-therapy-sydney"
+          },
+          "id": "call_10473908321009959948",
+          "name": "read_page_services"
+        },
+        {
+          "arguments": {
+            "url": "https://aspireearlyintervention.com/eibi"
+          },
+          "id": "call_10473908321009959245",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "early_childhood"
+          },
+          "id": "call_5547187972814836660",
+          "name": "get_price_limits"
+        },
+        {
+          "arguments": {
+            "service": "speech_pathology"
+          },
+          "id": "call_5547187972814839751",
+          "name": "get_price_limits"
+        },
+        {
+          "arguments": {
+            "service": "behaviour_support"
+          },
+          "id": "call_5547187972814838746",
+          "name": "get_price_limits"
+        },
+        {
+          "arguments": {
+            "service": "occupational_therapy"
+          },
+          "id": "call_5547187972814837741",
+          "name": "get_price_limits"
+        },
+        {
+          "arguments": {
+            "service": "psychology"
+          },
+          "id": "call_5547187972814836736",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "I have completed gathering the research and evidence for Aspire Early Intervention Pty Ltd, including its NDIS registration facts, website service offerings, and support price limits.",
+      "tool_calls": []
+    }
+  ],
+  "23646480784": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_14478293235962431714",
+          "name": "get_register_facts"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_2413016189623344656",
+          "name": "get_abn_details"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_566356091052276702",
+          "name": "list_site_pages"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://diversedisabilityservices.com.au/"
+          },
+          "id": "call_13812217605703565392",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "personal_care"
+          },
+          "id": "call_15837412699960264946",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "nursing"
+          },
+          "id": "call_2093076573851454048",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "supported_independent_living"
+          },
+          "id": "call_8810374563293085703",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "community_access"
+          },
+          "id": "call_7202444567390809113",
+          "name": "get_price_limits"
+        }
+      ]
+    }
+  ],
+  "26616783325": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_15726170226104947214",
+          "name": "get_register_facts"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_13810259979326474821",
+          "name": "get_abn_details"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_481482992744967006",
+          "name": "list_site_pages"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "http://adapthousing.com.au/"
+          },
+          "id": "call_12958426209390387778",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "specialist_disability_accommodation"
+          },
+          "id": "call_3756569689835799195",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "I have finished gathering the evidence for ADAPT HOUSING PTY LTD, including register facts, website services, and price limits.",
+      "tool_calls": []
+    }
+  ],
+  "31651264658": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_7584635616156350653",
+          "name": "get_register_facts"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_3745299180462496133",
+          "name": "get_abn_details"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_11073989272963105188",
+          "name": "list_site_pages"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://www.sunnysights.com.au/"
+          },
+          "id": "call_15407349490389912604",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "supported_independent_living"
+          },
+          "id": "call_17430135229499965106",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "community_access"
+          },
+          "id": "call_18974701686956312",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "personal_care"
+          },
+          "id": "call_2706754591801985970",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://www.sunnysights.com.au/all-services"
+          },
+          "id": "call_7331011876970473742",
+          "name": "read_page_services"
+        }
+      ]
+    }
+  ],
+  "43669628255": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_9675754763931350110",
+          "name": "get_register_facts"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_5144018372591413453",
+          "name": "get_abn_details"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_8007136795377164132",
+          "name": "list_site_pages"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://visiongoals.com.au/"
+          },
+          "id": "call_15271996902162907367",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "occupational_therapy"
+          },
+          "id": "call_6633500293749132255",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "behaviour_support"
+          },
+          "id": "call_7227593787948585831",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "support_coordination"
+          },
+          "id": "call_6082709641165419071",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "community_access"
+          },
+          "id": "call_6038222454442738953",
+          "name": "get_price_limits"
+        }
+      ]
+    }
+  ],
+  "46394227593": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_12775183365366018741",
+          "name": "get_register_facts"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_10159785808900727057",
+          "name": "get_abn_details"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_5227775480109121026",
+          "name": "list_site_pages"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://advancecaresolutions.com.au/"
+          },
+          "id": "call_15688862327343135377",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://advancecaresolutions.com.au/about-us"
+          },
+          "id": "call_14273202484245564918",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://advancecaresolutions.com.au/behaviour-support"
+          },
+          "id": "call_13192373619109016328",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "behaviour_support"
+          },
+          "id": "call_6529899371065355361",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "I have gathered all the necessary register facts, ABN details, website services, and price limits for Advance Care Solutions. The research is complete.",
+      "tool_calls": []
+    }
+  ],
+  "54609868993": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_2157717245197600037",
+          "name": "get_register_facts"
+        },
+        {
+          "arguments": {},
+          "id": "call_2157717245197600630",
+          "name": "get_abn_details"
+        },
+        {
+          "arguments": {},
+          "id": "call_2157717245197601223",
+          "name": "list_site_pages"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://planpartners.com.au/plan-management"
+          },
+          "id": "call_5000639630612875507",
+          "name": "read_page_services"
+        },
+        {
+          "arguments": {
+            "url": "https://planpartners.com.au/ndis-plan-management-queensland"
+          },
+          "id": "call_5000639630612876616",
+          "name": "read_page_services"
+        },
+        {
+          "arguments": {
+            "url": "https://planpartners.com.au/knowledge/articles/finding-best-ndis-service-providers"
+          },
+          "id": "call_5000639630612873629",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "plan_management"
+          },
+          "id": "call_7207014073024355990",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "I have gathered all the necessary register facts, website pages, services, and price limits for Plan Partners. The research is now complete.",
+      "tool_calls": []
+    }
+  ],
+  "66654767709": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_16494421247590068068",
+          "name": "get_register_facts"
+        },
+        {
+          "arguments": {},
+          "id": "call_16494421247590066415",
+          "name": "get_abn_details"
+        },
+        {
+          "arguments": {},
+          "id": "call_16494421247590064762",
+          "name": "list_site_pages"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://www.nexuscareservices.com.au/"
+          },
+          "id": "call_6187327830207974640",
+          "name": "read_page_services"
+        },
+        {
+          "arguments": {
+            "url": "https://nexuscareservices.com.au/short-term-accommodation-respite-ndis"
+          },
+          "id": "call_6187327830207974827",
+          "name": "read_page_services"
+        },
+        {
+          "arguments": {
+            "url": "https://nexuscareservices.com.au/sil-ndis"
+          },
+          "id": "call_6187327830207975014",
+          "name": "read_page_services"
+        },
+        {
+          "arguments": {
+            "url": "https://nexuscareservices.com.au/social-community-participation"
+          },
+          "id": "call_6187327830207975201",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "supported_independent_living"
+          },
+          "id": "call_14156049813809775101",
+          "name": "get_price_limits"
+        },
+        {
+          "arguments": {
+            "service": "community_access"
+          },
+          "id": "call_14156049813809774740",
+          "name": "get_price_limits"
+        },
+        {
+          "arguments": {
+            "service": "employment"
+          },
+          "id": "call_14156049813809778475",
+          "name": "get_price_limits"
+        },
+        {
+          "arguments": {
+            "service": "personal_care"
+          },
+          "id": "call_14156049813809778114",
+          "name": "get_price_limits"
+        },
+        {
+          "arguments": {
+            "service": "transport"
+          },
+          "id": "call_14156049813809777753",
+          "name": "get_price_limits"
+        },
+        {
+          "arguments": {
+            "service": "behaviour_support"
+          },
+          "id": "call_14156049813809777392",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "I have gathered all the necessary evidence for Nexus Care Services, including its NDIS registration details, outlet locations, website pages, services, and price limits. I am finished.",
+      "tool_calls": []
+    }
+  ],
+  "79653949225": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_9823856484646795532",
+          "name": "get_register_facts"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_10734990865436091393",
+          "name": "get_abn_details"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_1179818450823935152",
+          "name": "list_site_pages"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://www.sistersinthecity.com.au/"
+          },
+          "id": "call_2731320468719319194",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://sistersinthecity.com.au/about-us"
+          },
+          "id": "call_5725495586484825128",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "nursing"
+          },
+          "id": "call_16905135032500182311",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "support_coordination"
+          },
+          "id": "call_1859206893634830797",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "community_access"
+          },
+          "id": "call_12777257415375699007",
+          "name": "get_price_limits"
+        }
+      ]
+    }
+  ],
+  "86633753947": [
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_18261134727135793112",
+          "name": "get_register_facts"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_7249115759583686975",
+          "name": "get_abn_details"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {},
+          "id": "call_7839208307457407403",
+          "name": "list_site_pages"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://www.kslifecare.com.au/"
+          },
+          "id": "call_931713551547199744",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "url": "https://www.kslifecare.com.au/services"
+          },
+          "id": "call_3994532461850856505",
+          "name": "read_page_services"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "community_access"
+          },
+          "id": "call_6278385243418430577",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "personal_care"
+          },
+          "id": "call_7374663205845953054",
+          "name": "get_price_limits"
+        }
+      ]
+    },
+    {
+      "content": "",
+      "tool_calls": [
+        {
+          "arguments": {
+            "service": "transport"
+          },
+          "id": "call_5479189792181119356",
+          "name": "get_price_limits"
+        }
+      ]
+    }
+  ]
+}
