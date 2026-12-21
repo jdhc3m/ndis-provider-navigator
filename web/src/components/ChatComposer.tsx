@@ -14,9 +14,8 @@ interface ChatComposerProps {
   ref?: Ref<HTMLTextAreaElement>
 }
 
-/** The chat composer: a labelled textarea that sends on Enter, adds a line on
- * Shift+Enter, and waits while a reply is pending. Example chips fill the box before
- * the first message. */
+/** The docked chat composer: an icon send button, Enter sends and Shift+Enter adds a
+ * line. Example chips fill the box before the first message. */
 export function ChatComposer({
   value,
   onChange,
@@ -54,16 +53,16 @@ export function ChatComposer({
             onSend()
           }
         }}
-        className="flex flex-col gap-3"
+        className="flex flex-col gap-2"
       >
-        <label htmlFor={inputId} className="text-lg font-bold text-primary">
+        <label htmlFor={inputId} className="sr-only">
           Your message
         </label>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
+        <div className="flex items-end gap-2 rounded-2xl border border-border bg-card p-2 shadow-sm transition-colors-fast focus-within:border-accent">
           <textarea
             id={inputId}
             name="message"
-            rows={2}
+            rows={1}
             value={value}
             ref={ref}
             onChange={(event) => {
@@ -73,18 +72,30 @@ export function ChatComposer({
             disabled={disabled}
             aria-describedby={hintId}
             maxLength={500}
-            className="min-h-[2.75rem] flex-1 resize-y rounded-md border border-border bg-card px-4 py-3 text-base text-foreground placeholder:text-muted-foreground disabled:bg-muted disabled:text-muted-foreground"
-            placeholder="Ask about providers, prices or the NDIS pricing rules — or continue the conversation"
+            className="max-h-32 min-h-[2.75rem] flex-1 resize-none border-0 bg-transparent px-3 py-2.5 text-base text-foreground placeholder:text-muted-foreground focus:outline-none disabled:bg-transparent disabled:text-muted-foreground"
+            placeholder="Ask about providers, prices or the NDIS pricing rules…"
           />
           <button
             type="submit"
             disabled={!canSend}
-            className="tap-target transition-colors-fast cursor-pointer rounded-md bg-accent px-6 font-bold text-on-accent hover:bg-primary disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
+            aria-label={busy ? 'Sending…' : 'Send'}
+            className="tap-target transition-colors-fast inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-accent text-on-accent hover:bg-primary disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
           >
-            {busy ? 'Sending…' : 'Send'}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="size-5"
+            >
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
           </button>
         </div>
-        <p id={hintId} className="text-xs text-muted-foreground">
+        <p id={hintId} className="px-1 text-xs text-muted-foreground">
           3 to 500 characters. Enter sends; Shift+Enter adds a line. Answers come from the public
           register, the support catalogue, the pricing rules document and quotes from
           providers&apos; own websites. The service never recommends a provider or makes funding

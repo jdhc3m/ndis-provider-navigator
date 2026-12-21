@@ -149,3 +149,27 @@ jobs:
           pnpm --dir web gen:schema
           git diff --exit-code -- web/src/api/schema.d.ts
       - run: pnpm build
+
+  deploy:
+    # Ticket 41: serve from Google, not Fly. On merge to main, build the image on
+    # Cloud Build and replace the Cloud Run service from deploy/service.yaml
+    # (scripts/deploy_cloud_run.sh). The deploy SA (GCP_SA_KEY, created in
+    # google-cloud-setup.md Step 8) needs, beyond the CI smoke role:
+    # artifactregistry.writer, run.admin, iam.serviceAccountUser, storage.admin
+    # (artifact push) and roles/cloudsql.client on the runtime SA.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [quality, postgres, web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - env:
+          PROJECT_ID: ${{ secrets.NDIS_GCP_PROJECT_ID }}
+          REGION: ${{ secrets.NDIS_GCP_REGION }}
+          ARTIFACTS_BUCKET: ${{ secrets.NDIS_GCP_ARTIFACTS_BUCKET }}
+          CLOUDSQL_CONNECTION: ${{ secrets.NDIS_GCP_CLOUDSQL_CONNECTION }}
+          RUNTIME_SA: ${{ secrets.NDIS_GCP_RUNTIME_SA }}
+        run: bash scripts/deploy_cloud_run.sh

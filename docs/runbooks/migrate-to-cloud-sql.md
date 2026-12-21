@@ -17,7 +17,8 @@ verify → seeded corruption fails verification) lives in
 
 Never moves: `data/private/cost/` is never read by anything in this flow; page text
 (`data/private/pages/`) and extraction profiles (`data/private/extraction/`) are files
-and stay as files — they ship to the Fly volume (ticket 26, whose scope this shrinks;
+and stay as files — they ship to the GCS artifacts bucket (ticket 41; earlier the Fly
+volume, ticket 26, whose scope this shrinks;
 noted on issue #76). Chat threads are not migrated: in-memory history is dev-only by
 design (tickets 16, 38) and the Postgres saver creates its own tables on first use.
 
@@ -54,17 +55,17 @@ cloud-sql-proxy PROJECT:REGION:INSTANCE --port 5433
 export NDIS_DATABASE_URL=postgresql://ndis_app:PASSWORD@127.0.0.1:5433/ndis
 ```
 
-**From Fly — public IP + SSL** (no proxy on the machine): enable a public IP on the
-instance, require SSL, and point the app at it:
+**From the Cloud Run service — private channel** (no proxy on the machine): the app
+connects over the Cloud SQL unix socket:
 
 ```
-NDIS_DATABASE_URL=postgresql://ndis_app:PASSWORD@PUBLIC_IP:5432/ndis?sslmode=verify-full
+NDIS_DATABASE_URL=postgresql://ndis_app:PASSWORD@/ndis?host=/cloudsql/PROJECT:REGION:INSTANCE
 ```
 
-If IP allowlisting is used instead of IAM-auth proxying, record the app's egress IP
-(`fly ips list` / the shared egress IPv4 of the `syd` region) in the Cloud SQL
-authorized-networks list. The Fly deploy itself is tickets 27–28; this runbook only
-needs the URL to be reachable.
+The value lives in Secret Manager (secret `ndis-database-url`, ticket 41); the
+`cloudsql-instances` annotation in `deploy/service.yaml` and `roles/cloudsql.client`
+on the runtime SA complete the wiring (`docs/deploy.md`). The instance needs no
+public IP for this door.
 
 ## Running it
 

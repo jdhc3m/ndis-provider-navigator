@@ -49,6 +49,8 @@
 
   --shadow-sm: var(--shadow-sm);
   --shadow-md: var(--shadow-md);
+  --shadow-lg: var(--shadow-lg);
+  --shadow-xl: var(--shadow-xl);
 }
 
 @layer base {
@@ -97,4 +99,35 @@
       border-color var(--duration-fast) ease,
       color var(--duration-fast) ease;
   }
+}
+
+/* Chat assistant greeting: a gentle float and an expanding ring. The global
+ * prefers-reduced-motion rule above stops both entirely. */
+@keyframes assistant-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes assistant-ring {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
+}
+
+.assistant-avatar-float {
+  animation: assistant-float 2.4s ease-in-out infinite;
+}
+
+.assistant-avatar-ring {
+  animation: assistant-ring 2s ease-out infinite;
 }
