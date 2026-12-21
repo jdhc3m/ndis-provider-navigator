@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 
 import {
   ApiError,
@@ -18,6 +18,7 @@ import {
 import { lookupMessageOf } from '../format'
 import { CHAT_EXAMPLE_QUESTIONS } from '../examples'
 import { AnswerResult } from './AnswerResult'
+import { AssistantAvatar } from './AssistantAvatar'
 import { ChatComposer } from './ChatComposer'
 import { ErrorState } from './ErrorState'
 
@@ -431,183 +432,199 @@ export function ChatPage({ client, meta }: ChatPageProps) {
     pendingQuestion === null
 
   return (
-    <div className="flex flex-col gap-6">
-      {notKept && (
-        <div
-          role="status"
-          aria-label="Conversation not kept"
-          className="rounded-lg border-l-4 border-warning bg-warning-tint p-4 text-sm text-warning"
-        >
-          <span className="font-bold">Conversation not kept: </span>that conversation is no longer
-          on the server — it may have been lost in a restart. Your next message starts a new one.
-        </div>
-      )}
-      {threadFullError && (
-        <div
-          role="alert"
-          aria-label="Conversation full"
-          className="flex flex-col gap-3 rounded-lg border-2 border-destructive bg-destructive-tint p-4"
-        >
-          <p className="text-sm text-foreground">
-            <span className="font-bold text-destructive-text">Conversation full: </span>
-            {threadFullError.detail ?? 'the thread holds its maximum number of turns'}
-          </p>
-          <div>
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-3">
+      <section
+        aria-label="Chat with the NDIS Provider Navigator"
+        className="flex h-[min(78vh,760px)] min-h-[480px] flex-col overflow-hidden rounded-2xl border border-border bg-card shadow-xl"
+      >
+        <div className="flex items-center gap-3 border-b border-border bg-primary px-4 py-3 text-on-primary sm:px-5">
+          <AssistantAvatar className="bg-card/10 text-on-primary" />
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base leading-tight font-bold">NDIS Provider Navigator</h2>
+            <p className="text-xs text-on-primary/80">
+              Grounded answers from the register, catalogue and pricing rules
+            </p>
+          </div>
+          {(threadId !== null || turns.length > 0) && !threadFullError && (
             <button
               type="button"
               onClick={() => {
                 startFresh(false)
                 composerRef.current?.focus()
               }}
-              className="tap-target transition-colors-fast cursor-pointer rounded-md bg-accent px-4 font-bold text-on-accent hover:bg-primary"
+              className="tap-target transition-colors-fast inline-flex cursor-pointer items-center rounded-md border border-on-primary/40 px-3 text-sm font-bold text-on-primary hover:bg-on-primary/10"
             >
               New chat
             </button>
-          </div>
+          )}
         </div>
-      )}
-      {restore.status === 'error' && (
-        <ErrorState
-          error={restore.error}
-          onRetry={() => {
-            setRestoreAttempt((attempt) => attempt + 1)
-          }}
-        />
-      )}
-      {restoring && (
-        <div
-          role="status"
-          aria-busy="true"
-          className="rounded-lg border border-border bg-card p-5 text-sm text-muted-foreground"
-        >
-          Restoring your conversation…
-        </div>
-      )}
-      {emptyConversation && (
-        <p className="text-sm text-muted-foreground">
-          Ask a first question, or start from an example under the box. Follow-up questions keep the
-          conversation&apos;s context — the service carries it over for you.
-        </p>
-      )}
-      <div role="log" aria-label="Conversation" className="flex flex-col gap-8">
-        {turns.length > 0 && (
-          <ol className="flex flex-col gap-8">
-            {turns.map((turn, index) => {
-              const dossier = turn.dossier ?? null
-              return (
-                <li key={`${turn.message}-${index}`} className="flex flex-col gap-4">
-                  <UserMessage message={turn.message} />
-                  <div className="flex flex-col gap-4">
-                    <AnswerResult
-                      answer={turn.answer}
-                      meta={meta}
-                      onPickExample={setDraft}
-                      onAsk={send}
-                      examples={CHAT_EXAMPLE_QUESTIONS}
-                      dossier={dossier}
-                      busy={pending !== null}
-                      onRefreshDossier={
-                        dossier
-                          ? () => {
-                              send(lookupMessageOf(dossier), true)
-                            }
-                          : undefined
-                      }
-                      onProviderAsk={(abn, name) => {
-                        send(`Tell me about ${name} (ABN ${abn}).`)
-                      }}
-                      understoodExtra={
-                        turn.rewritten ? (
-                          <p className="text-sm text-muted-foreground">
-                            Follow-up understood as{' '}
-                            <span className="font-bold text-foreground">
-                              &ldquo;{turn.standalone_question}&rdquo;
-                            </span>{' '}
-                            — the conversation context was carried over.
-                          </p>
-                        ) : turn.rewrite_reason ? (
-                          <p className="text-sm text-warning">
-                            The follow-up could not be rewritten ({turn.rewrite_reason}), so it was
-                            answered exactly as written.
-                          </p>
-                        ) : null
-                      }
-                    />
-                  </div>
-                </li>
-              )
-            })}
-          </ol>
-        )}
-        {pending !== null && <PendingTurn message={pending} steps={liveSteps} />}
-        {pending === null && resuming !== null && pendingQuestion !== null && (
-          <ResumeTurn steps={liveSteps} />
-        )}
-        {askedMessage !== null && pendingQuestion !== null && (
-          <UserMessage message={askedMessage} />
-        )}
-        {pendingQuestion !== null && (
-          <PendingQuestion
-            pending={pendingQuestion}
-            busy={resuming !== null || pending !== null}
-            onChoose={chooseOption}
-          />
-        )}
-        {resumeFailure && (
-          <div className="flex flex-col gap-4">
-            <UserMessage message={resumeFailure.option.label} />
+        <div className="flex flex-1 flex-col gap-4 overflow-y-auto bg-background px-4 py-4 sm:px-5">
+          {notKept && (
+            <div
+              role="status"
+              aria-label="Conversation not kept"
+              className="rounded-lg border-l-4 border-warning bg-warning-tint p-4 text-sm text-warning"
+            >
+              <span className="font-bold">Conversation not kept: </span>that conversation is no
+              longer on the server — it may have been lost in a restart. Your next message starts a
+              new one.
+            </div>
+          )}
+          {threadFullError && (
+            <div
+              role="alert"
+              aria-label="Conversation full"
+              className="flex flex-col gap-3 rounded-lg border-2 border-destructive bg-destructive-tint p-4"
+            >
+              <p className="text-sm text-foreground">
+                <span className="font-bold text-destructive-text">Conversation full: </span>
+                {threadFullError.detail ?? 'the thread holds its maximum number of turns'}
+              </p>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    startFresh(false)
+                    composerRef.current?.focus()
+                  }}
+                  className="tap-target transition-colors-fast cursor-pointer rounded-md bg-accent px-4 font-bold text-on-accent hover:bg-primary"
+                >
+                  New chat
+                </button>
+              </div>
+            </div>
+          )}
+          {restore.status === 'error' && (
             <ErrorState
-              error={resumeFailure.error}
+              error={restore.error}
               onRetry={() => {
-                const option = resumeFailure.option
-                setResumeFailure(null)
-                chooseOption(option)
+                setRestoreAttempt((attempt) => attempt + 1)
               }}
             />
+          )}
+          {restoring && (
+            <div
+              role="status"
+              aria-busy="true"
+              className="rounded-lg border border-border bg-card p-5 text-sm text-muted-foreground"
+            >
+              Restoring your conversation…
+            </div>
+          )}
+          <div role="log" aria-label="Conversation" className="flex flex-col gap-6">
+            {emptyConversation && <Greeting />}
+            {turns.length > 0 && (
+              <ol className="flex flex-col gap-6">
+                {turns.map((turn, index) => {
+                  const dossier = turn.dossier ?? null
+                  return (
+                    <li key={`${turn.message}-${index}`} className="flex flex-col gap-3">
+                      <UserMessage message={turn.message} />
+                      <AssistantMessage>
+                        <AnswerResult
+                          answer={turn.answer}
+                          meta={meta}
+                          onPickExample={setDraft}
+                          onAsk={send}
+                          examples={CHAT_EXAMPLE_QUESTIONS}
+                          dossier={dossier}
+                          busy={pending !== null}
+                          onRefreshDossier={
+                            dossier
+                              ? () => {
+                                  send(lookupMessageOf(dossier), true)
+                                }
+                              : undefined
+                          }
+                          onProviderAsk={(abn, name) => {
+                            send(`Tell me about ${name} (ABN ${abn}).`)
+                          }}
+                          understoodExtra={
+                            turn.rewritten ? (
+                              <p className="text-sm text-muted-foreground">
+                                Follow-up understood as{' '}
+                                <span className="font-bold text-foreground">
+                                  &ldquo;{turn.standalone_question}&rdquo;
+                                </span>{' '}
+                                — the conversation context was carried over.
+                              </p>
+                            ) : turn.rewrite_reason ? (
+                              <p className="text-sm text-warning">
+                                The follow-up could not be rewritten ({turn.rewrite_reason}), so it
+                                was answered exactly as written.
+                              </p>
+                            ) : null
+                          }
+                        />
+                      </AssistantMessage>
+                    </li>
+                  )
+                })}
+              </ol>
+            )}
+            {pending !== null && <PendingTurn message={pending} steps={liveSteps} />}
+            {pending === null && resuming !== null && pendingQuestion !== null && (
+              <ResumeTurn steps={liveSteps} />
+            )}
+            {askedMessage !== null && pendingQuestion !== null && (
+              <UserMessage message={askedMessage} />
+            )}
+            {pendingQuestion !== null && (
+              <PendingQuestion
+                pending={pendingQuestion}
+                busy={resuming !== null || pending !== null}
+                onChoose={chooseOption}
+              />
+            )}
+            {resumeFailure && (
+              <div className="flex flex-col gap-3">
+                <UserMessage message={resumeFailure.option.label} />
+                <AssistantMessage>
+                  <ErrorState
+                    error={resumeFailure.error}
+                    onRetry={() => {
+                      const option = resumeFailure.option
+                      setResumeFailure(null)
+                      chooseOption(option)
+                    }}
+                  />
+                </AssistantMessage>
+              </div>
+            )}
+            {failed && (
+              <div className="flex flex-col gap-3">
+                <UserMessage message={failed.message} />
+                <AssistantMessage>
+                  <ErrorState
+                    error={failed.error}
+                    onRetry={() => {
+                      const message = failed.message
+                      setFailed(null)
+                      send(message)
+                    }}
+                  />
+                </AssistantMessage>
+              </div>
+            )}
+            <div ref={logEndRef} aria-hidden="true" />
           </div>
-        )}
-        {failed && (
-          <div className="flex flex-col gap-4">
-            <UserMessage message={failed.message} />
-            <ErrorState
-              error={failed.error}
-              onRetry={() => {
-                const message = failed.message
-                setFailed(null)
-                send(message)
-              }}
-            />
-          </div>
-        )}
-        <div ref={logEndRef} aria-hidden="true" />
-      </div>
-      <ChatComposer
-        value={draft}
-        onChange={setDraft}
-        onSend={() => {
-          send(draft)
-        }}
-        busy={pending !== null}
-        disabled={threadFullError !== null}
-        examples={CHAT_EXAMPLE_QUESTIONS}
-        showExamples={emptyConversation}
-        ref={composerRef}
-      />
-      {(threadId !== null || turns.length > 0) && !threadFullError && (
-        <div className="flex justify-end">
-          <button
-            type="button"
-            onClick={() => {
-              startFresh(false)
-              composerRef.current?.focus()
+        </div>
+        <div className="border-t border-border bg-card px-4 py-3 sm:px-5">
+          <ChatComposer
+            value={draft}
+            onChange={setDraft}
+            onSend={() => {
+              send(draft)
             }}
-            className="tap-target transition-colors-fast cursor-pointer rounded-md border-2 border-primary bg-card px-4 font-bold text-primary hover:bg-muted"
-          >
-            New chat
-          </button>
+            busy={pending !== null}
+            disabled={threadFullError !== null}
+            examples={CHAT_EXAMPLE_QUESTIONS}
+            showExamples={emptyConversation}
+            ref={composerRef}
+          />
         </div>
-      )}
-      <p className="text-xs text-muted-foreground">
+      </section>
+      <p className="px-1 text-xs text-muted-foreground">
         Messages are kept on the server for this conversation only and are lost when the server
         restarts. Nothing is stored in this browser except the conversation&apos;s id.
       </p>
@@ -615,48 +632,81 @@ export function ChatPage({ client, meta }: ChatPageProps) {
   )
 }
 
+/** The first thing the conversation shows: an animated assistant icon and the greeting. */
+function Greeting() {
+  return (
+    <div className="flex items-start gap-3">
+      <AssistantAvatar animated />
+      <div className="max-w-[85%] rounded-2xl rounded-tl-sm border border-border bg-card px-4 py-3 shadow-sm">
+        <p className="text-base font-bold text-primary">Hi, can I help you?</p>
+        <p className="mt-1 text-sm text-muted-foreground">
+          Ask a first question, or start from an example below the box. Follow-up questions keep the
+          conversation&apos;s context — the service carries it over for you.
+        </p>
+      </div>
+    </div>
+  )
+}
+
 function UserMessage({ message }: { message: string }) {
   return (
     <div className="flex justify-end">
-      <p className="max-w-[42rem] rounded-2xl rounded-br-sm bg-muted px-4 py-3 text-base whitespace-pre-line text-foreground">
+      <p className="max-w-[85%] rounded-2xl rounded-br-sm bg-accent px-4 py-2.5 text-base whitespace-pre-line text-on-accent shadow-sm">
         {message}
       </p>
     </div>
   )
 }
 
+/** One assistant reply in the conversation: the avatar beside a card that holds the answer,
+ * the progress list or the question being asked. */
+function AssistantMessage({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex items-start gap-3">
+      <AssistantAvatar className="mt-1 size-8" />
+      <div className="min-w-0 flex-1 rounded-2xl rounded-tl-sm border border-border bg-card p-4 shadow-sm">
+        {children}
+      </div>
+    </div>
+  )
+}
+
 function PendingTurn({ message, steps }: { message: string; steps: LiveStep[] }) {
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-3">
       <UserMessage message={message} />
-      <div
-        role="status"
-        aria-busy="true"
-        aria-label="Working on your reply"
-        className="flex flex-col gap-3 rounded-lg border border-border bg-card p-5 text-sm"
-      >
-        <p className="text-base font-bold text-primary">Working on your reply…</p>
-        <p className="text-muted-foreground">
-          A follow-up is rewritten with the conversation&apos;s context first, then the same
-          deterministic pipeline as the search page runs. This can take several seconds.
-        </p>
-        <LiveSteps steps={steps} />
-      </div>
+      <AssistantMessage>
+        <div
+          role="status"
+          aria-busy="true"
+          aria-label="Working on your reply"
+          className="flex flex-col gap-3 text-sm"
+        >
+          <p className="text-base font-bold text-primary">Working on your reply…</p>
+          <p className="text-muted-foreground">
+            A follow-up is rewritten with the conversation&apos;s context first, then the same
+            deterministic pipeline as the search page runs. This can take several seconds.
+          </p>
+          <LiveSteps steps={steps} />
+        </div>
+      </AssistantMessage>
     </div>
   )
 }
 
 function ResumeTurn({ steps }: { steps: LiveStep[] }) {
   return (
-    <div
-      role="status"
-      aria-busy="true"
-      aria-label="Working on your reply"
-      className="flex flex-col gap-3 rounded-lg border border-border bg-card p-5 text-sm"
-    >
-      <p className="text-base font-bold text-primary">Working on your reply…</p>
-      <LiveSteps steps={steps} />
-    </div>
+    <AssistantMessage>
+      <div
+        role="status"
+        aria-busy="true"
+        aria-label="Working on your reply"
+        className="flex flex-col gap-3 text-sm"
+      >
+        <p className="text-base font-bold text-primary">Working on your reply…</p>
+        <LiveSteps steps={steps} />
+      </div>
+    </AssistantMessage>
   )
 }
 
@@ -695,41 +745,43 @@ interface PendingQuestionProps {
 function PendingQuestion({ pending, busy, onChoose }: PendingQuestionProps) {
   const isProvider = pending.kind === 'choose_provider'
   return (
-    <div
-      role="status"
-      aria-label="The assistant needs one detail"
-      className="flex flex-col gap-3 rounded-lg border border-border bg-card p-5"
-    >
-      <p className="text-base font-bold text-primary">{pending.question}</p>
-      {pending.reason !== null && (
-        <p className="text-sm text-warning">
-          That answer named none of the options — pick one of the{' '}
-          {isProvider ? 'providers' : 'places'} below, or send a new message to drop the question.
-        </p>
-      )}
+    <AssistantMessage>
       <div
-        role="group"
-        aria-label={
-          isProvider
-            ? 'The providers the question could mean'
-            : 'The places the question could mean'
-        }
-        className="flex flex-wrap gap-3"
+        role="status"
+        aria-label="The assistant needs one detail"
+        className="flex flex-col gap-3"
       >
-        {pending.options.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            disabled={busy}
-            onClick={() => {
-              onChoose(option)
-            }}
-            className="tap-target transition-colors-fast cursor-pointer rounded-md bg-accent px-4 font-bold text-on-accent hover:bg-primary disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {option.label}
-          </button>
-        ))}
+        <p className="text-base font-bold text-primary">{pending.question}</p>
+        {pending.reason !== null && (
+          <p className="text-sm text-warning">
+            That answer named none of the options — pick one of the{' '}
+            {isProvider ? 'providers' : 'places'} below, or send a new message to drop the question.
+          </p>
+        )}
+        <div
+          role="group"
+          aria-label={
+            isProvider
+              ? 'The providers the question could mean'
+              : 'The places the question could mean'
+          }
+          className="flex flex-wrap gap-3"
+        >
+          {pending.options.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                onChoose(option)
+              }}
+              className="tap-target transition-colors-fast cursor-pointer rounded-md bg-accent px-4 font-bold text-on-accent hover:bg-primary disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
       </div>
-    </div>
+    </AssistantMessage>
   )
 }
